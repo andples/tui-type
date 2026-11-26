@@ -1,10 +1,12 @@
 //! Turning the `font` setting into font data. Lookup order: a file path,
 //! a file in the config `fonts/` dir, a bundled font, then an installed
-//! family via fontconfig (`fc-match`, Linux/BSD).
+//! family: via fontconfig (`fc-match`, Linux/BSD) where it's there, else
+//! from a scan of the system font folders (`fontdb`, every platform).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 const EXTENSIONS: [&str; 3] = ["ttf", "otf", "ttc"];
 
@@ -120,18 +122,99 @@ pub fn resolve(spec: &str, fonts_dir: &Path) -> Result<Source, String> {
     }
     // A fontconfig pattern (`Family:style=Bold`) names its family first.
     let family = spec.split(':').next().unwrap_or("").trim();
-    match fc_match(spec) {
-        // fc-match always answers with *something*; only accept it when it
-        // is the family that was asked for.
-        Some(m) if family.is_empty() || family_matches(family, &m.families) => {
-            Ok(Source::File(m.path, m.index))
-        }
+    let matched = fc_match(spec);
+    // fc-match always answers with *something*; only accept it when it is
+    // the family that was asked for.
+    if let Some(m) = &matched
+        && (family.is_empty() || family_matches(family, &m.families))
+    {
+        return Ok(Source::File(m.path.clone(), m.index));
+    }
+    if let Some((path, index)) = system_face(family) {
+        return Ok(Source::File(path, index));
+    }
+    match matched {
         Some(m) => Err(format!(
             "font `{spec}` not found (the closest installed is {})",
             m.families.split(',').next().unwrap_or("another font")
         )),
         None => Err(format!("font `{spec}` not found")),
     }
+}
+
+/// The installed fonts, scanned once (the first caller waits for it).
+fn system() -> &'static fontdb::Database {
+    static DB: OnceLock<fontdb::Database> = OnceLock::new();
+    DB.get_or_init(|| {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        db
+    })
+}
+
+/// Scan the installed fonts on a thread so `:font` doesn't wait for it.
+pub fn warm() {
+    std::thread::spawn(|| {
+        system();
+    });
+}
+
+/// An installed face of `family` (ignoring case and spacing): the
+/// upright one closest to regular weight.
+fn system_face(family: &str) -> Option<(PathBuf, u32)> {
+    let want = normalize(family);
+    if want.is_empty() {
+        return None;
+    }
+    let face = system()
+        .faces()
+        .filter(|f| f.families.iter().any(|(n, _)| normalize(n) == want))
+        .min_by_key(|f| {
+            (
+                f.style != fontdb::Style::Normal,
+                f.stretch != fontdb::Stretch::Normal,
+                f.weight.0.abs_diff(400),
+            )
+        })?;
+    let path = match &face.source {
+        fontdb::Source::File(p) | fontdb::Source::SharedFile(p, _) => p.clone(),
+        fontdb::Source::Binary(_) => return None,
+    };
+    Some((path, face.index))
+}
+
+/// Whether a face has real Latin letters. Symbol fonts map the letters to
+/// pictures, which shows in the glyph names where the font has them
+/// (`a` is called `alpha`).
+fn draws_latin(face: &ttf_parser::Face) -> bool {
+    ('a'..='z').all(|c| {
+        face.glyph_index(c).is_some_and(|g| {
+            face.glyph_name(g)
+                .is_none_or(|n| n.starts_with(c) || n.starts_with("uni") || n.starts_with("glyph"))
+        })
+    })
+}
+
+/// Installed families with an upright face that has the Latin letters
+/// (which leaves out emoji, symbol and icon fonts).
+fn system_families() -> Vec<String> {
+    let db = system();
+    let mut names = BTreeSet::new();
+    for f in db.faces() {
+        let Some((name, _)) = f.families.first() else {
+            continue;
+        };
+        if f.style != fontdb::Style::Normal || names.contains(name) || name.starts_with('.') {
+            continue;
+        }
+        let latin = db.with_face_data(f.id, |data, index| {
+            ttf_parser::Face::parse(data, index).is_ok_and(|face| draws_latin(&face))
+        });
+        if latin == Some(true) {
+            names.insert(name.clone());
+        }
+    }
+    names.into_iter().collect()
 }
 
 /// A file in the fonts dir named `spec`, or `spec` plus a font extension,
@@ -159,9 +242,8 @@ fn in_fonts_dir(spec: &str, fonts_dir: &Path) -> Option<PathBuf> {
 }
 
 /// Names to offer in the `:font` palette: bundled fonts, files in the fonts
-/// dir that can draw text, and installed monospace families that cover
-/// English (which leaves out emoji, symbol and icon fonts). Files left out
-/// are logged.
+/// dir that can draw text, and installed families that have the Latin
+/// letters. Files left out are logged.
 pub fn list(fonts_dir: &Path) -> Vec<String> {
     let mut names: BTreeSet<String> = BUNDLED.iter().map(|b| b.name.to_string()).collect();
     if let Ok(entries) = std::fs::read_dir(fonts_dir) {
@@ -184,15 +266,7 @@ pub fn list(fonts_dir: &Path) -> Vec<String> {
             }
         }
     }
-    if let Some(out) = run("fc-list", &[":spacing=mono:lang=en", "family"]) {
-        for line in out.lines() {
-            if let Some(family) = line.split(',').next().map(str::trim)
-                && !family.is_empty()
-            {
-                names.insert(family.to_string());
-            }
-        }
-    }
+    names.extend(system_families());
     names.into_iter().collect()
 }
 
@@ -317,5 +391,21 @@ mod tests {
         std::fs::write(&upper, b"x").unwrap();
         assert_eq!(resolve("Other", &dir), Ok(Source::File(upper, 0)));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod system_tests {
+    use super::*;
+
+    #[test]
+    fn installed_families_resolve() {
+        let t = std::time::Instant::now();
+        let fams = system_families();
+        eprintln!("{} families in {:?}", fams.len(), t.elapsed());
+        for f in &fams {
+            assert!(system_face(f).is_some(), "{f}");
+        }
+        assert!(system_face("").is_none());
     }
 }

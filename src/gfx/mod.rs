@@ -140,11 +140,29 @@ impl FaceSlot {
     }
 }
 
+/// A font shown for a look while `:font` hovers it, in place of the
+/// configured one.
+struct Preview {
+    spec: String,
+    /// The configured face and the setting it was loaded from.
+    held: FaceSlot,
+    held_spec: Option<String>,
+}
+
+/// Preview faces kept for going back and forth through the list.
+const PREVIEW_CACHE: usize = 6;
+
 pub struct Gfx {
     supported: bool,
     face: FaceSlot,
-    /// The `font` setting `face` was loaded from.
+    /// The `font` setting `face` was loaded from (the hovered font's
+    /// while previewing).
     font_spec: Option<String>,
+    preview: Option<Preview>,
+    /// Faces loaded for previews, most recent last.
+    preview_cache: Vec<(String, Face)>,
+    /// Fonts that failed to load for a preview, so they aren't retried.
+    preview_failed: HashSet<String>,
     /// Bumped on every font load so old glyph images are dropped.
     generation: u64,
     /// Cell size in pixels.
@@ -172,6 +190,9 @@ impl Gfx {
             supported: false,
             face: FaceSlot::default(),
             font_spec: None,
+            preview: None,
+            preview_cache: Vec::new(),
+            preview_failed: HashSet::new(),
             generation: 0,
             cell: None,
             render_key: None,
@@ -219,6 +240,16 @@ impl Gfx {
         fonts_dir: &Path,
         background: bool,
     ) -> Result<(), String> {
+        // Choosing the hovered font keeps the face already loaded for it.
+        match &self.preview {
+            Some(p) if p.spec.eq_ignore_ascii_case(config.font.trim()) => {
+                self.preview = None;
+                self.preview_cache.clear();
+                self.preview_failed.clear();
+            }
+            Some(_) => self.end_font_preview(),
+            None => {}
+        }
         self.supported = detect(config.graphics);
         if !self.supported {
             return Ok(());
@@ -241,6 +272,88 @@ impl Gfx {
             self.generation += 1;
         }
         Ok(())
+    }
+
+    /// Show text in the font `spec` names until `end_font_preview` (or in
+    /// the configured font again for `None`). A font that can't be loaded
+    /// is skipped and logged.
+    pub fn preview_font(&mut self, spec: Option<&str>, fonts_dir: &Path) {
+        if !self.supported {
+            return;
+        }
+        let configured = match &self.preview {
+            Some(p) => p.held_spec.as_deref(),
+            None => self.font_spec.as_deref(),
+        };
+        let spec = spec
+            .map(str::trim)
+            .filter(|s| Some(*s) != configured && !self.preview_failed.contains(*s));
+        if spec == self.preview.as_ref().map(|p| p.spec.as_str()) {
+            return;
+        }
+        let Some(spec) = spec.map(str::to_string) else {
+            self.restore_configured();
+            return;
+        };
+        let face = match self.preview_cache.iter().position(|(s, _)| *s == spec) {
+            Some(i) => self.preview_cache.remove(i).1,
+            None => match load_checked(&spec, fonts_dir) {
+                Ok(face) => face,
+                Err(e) => {
+                    crate::errlog::log(crate::errlog::Level::Warn, "font", e);
+                    self.preview_failed.insert(spec);
+                    self.restore_configured();
+                    return;
+                }
+            },
+        };
+        let shown = std::mem::replace(&mut self.face, FaceSlot::ready(face));
+        let replaced = self.font_spec.replace(spec.clone());
+        match &mut self.preview {
+            Some(p) => {
+                let old = std::mem::replace(&mut p.spec, spec);
+                self.stash(old, shown);
+            }
+            None => {
+                self.preview = Some(Preview {
+                    spec,
+                    held: shown,
+                    held_spec: replaced,
+                })
+            }
+        }
+        self.generation += 1;
+    }
+
+    /// A font is being previewed.
+    pub fn previewing(&self) -> bool {
+        self.preview.is_some()
+    }
+
+    /// Back to the configured font, forgetting the preview faces.
+    pub fn end_font_preview(&mut self) {
+        self.restore_configured();
+        self.preview_cache.clear();
+        self.preview_failed.clear();
+    }
+
+    fn restore_configured(&mut self) {
+        let Some(p) = self.preview.take() else {
+            return;
+        };
+        let shown = std::mem::replace(&mut self.face, p.held);
+        self.font_spec = p.held_spec;
+        self.stash(p.spec, shown);
+        self.generation += 1;
+    }
+
+    fn stash(&mut self, spec: String, slot: FaceSlot) {
+        if let Some(Some(face)) = slot.face.into_inner() {
+            self.preview_cache.push((spec, face));
+            if self.preview_cache.len() > PREVIEW_CACHE {
+                self.preview_cache.remove(0);
+            }
+        }
     }
 
     /// Re-read the cell size (after a resize).
@@ -277,6 +390,10 @@ impl Gfx {
     /// The font's name and the characters drawn since the last call that
     /// it has no glyph for (each reported once per font).
     pub fn take_missing(&mut self) -> Option<(String, Vec<char>)> {
+        // A previewed font's gaps are seen, not worth a notice.
+        if self.preview.is_some() {
+            return None;
+        }
         // Never waits for a background load: nothing was drawn before it.
         let face = self.face.face.get_mut()?.as_mut()?;
         let missing = face.take_missing();

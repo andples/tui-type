@@ -83,9 +83,49 @@ pub fn render(frame: &mut Frame, app: &App) -> Vec<ImageLine> {
         // Images sit above text, so drop any the suggestion popup overlaps.
         let popup_top = command_line::popup_top(app, area);
         images.retain(|l| l.area.bottom() <= popup_top);
+        if images.is_empty() && app.gfx.previewing() {
+            images.extend(font_sample(frame, app, area, popup_top, &p));
+        }
     } else if let Some(msg) = app.notice_text() {
         let bottom = Rect::new(col.x, area.bottom().saturating_sub(1), col.width, 1);
         frame.render_widget(Paragraph::new(msg).style(p.sub()), bottom);
     }
     images
+}
+
+/// Words shown in a hovered font when the screen has no real-font text of
+/// its own (the terminal font size, or a screen without images).
+const FONT_SAMPLE: &str = "the quick brown fox jumps over the lazy dog 0123456789";
+
+/// A line of `FONT_SAMPLE` in the hovered font just above the palette.
+fn font_sample(
+    frame: &mut Frame,
+    app: &App,
+    area: Rect,
+    popup_top: u16,
+    p: &Palette,
+) -> Option<ImageLine> {
+    let size = crate::config::FontSize::from_level(2);
+    let m = app.gfx.metrics(size)?;
+    let rows = size.cell_dims().1;
+    // Lined up with the palette, running on to the right gutter.
+    let list = content_column(area, app.screen_width());
+    let wide = content_column(area, u16::MAX);
+    let col = Rect::new(list.x, 0, wide.right().saturating_sub(list.x), 1);
+    // A blank row between the sample and the list.
+    let y = popup_top.checked_sub(rows + 1)?;
+    let rect = Rect::new(col.x, y, col.width, rows);
+    frame.render_widget(Block::default().style(p.base()), rect);
+    let adv = app.gfx.advancer(m.geom.px)?;
+    let room = col.width as f32 * m.cell_w as f32;
+    let mut pen = 0.0;
+    let glyphs = FONT_SAMPLE
+        .chars()
+        .take_while(|&c| {
+            pen += adv.advance(c);
+            pen <= room
+        })
+        .map(|c| typing::to_glyph((c, p.fg()), p))
+        .collect();
+    Some(ImageLine { area: rect, glyphs })
 }

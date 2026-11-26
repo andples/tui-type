@@ -329,3 +329,63 @@ fn a_synced_config_that_does_not_load_is_reported_not_switched_off() {
     );
     assert!(!a.config_sync_busy, "nothing was pushed");
 }
+
+/// Draws a frame the way `App::draw` does; returns the real-font lines.
+fn frame_images(a: &mut App) -> Vec<crate::gfx::ImageLine> {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    a.sync_font_preview();
+    let mut images = Vec::new();
+    term.draw(|f| images = crate::ui::render(f, a)).unwrap();
+    a.gfx.present(&images, &mut Vec::new()).unwrap();
+    images
+}
+
+#[test]
+fn the_font_palette_previews_the_highlighted_font() {
+    let mut a = app("font-preview", "font_size = 1");
+    a.gfx = crate::gfx::Gfx::for_tests((10, 22));
+    assert!(frame_images(&mut a).is_empty(), "terminal font: no images");
+
+    a.dispatch(Action::OpenCommandLine);
+    for c in "font lilex".chars() {
+        a.dispatch(Action::CmdInsert(c));
+    }
+    let images = frame_images(&mut a);
+    assert!(a.gfx.previewing());
+    let sample: String = images
+        .iter()
+        .flat_map(|l| &l.glyphs)
+        .map(|g| g.ch)
+        .collect();
+    assert!(sample.starts_with("the quick brown fox"), "{sample}");
+
+    // Moving the highlight previews the next font.
+    a.dispatch(Action::CmdSelectNext);
+    frame_images(&mut a);
+    assert!(a.gfx.previewing());
+
+    // Leaving puts the configured font back.
+    a.dispatch(Action::CloseCommandLine);
+    assert!(frame_images(&mut a).is_empty());
+    assert!(!a.gfx.previewing());
+    assert_eq!(a.config.font, "");
+}
+
+#[test]
+fn choosing_a_previewed_font_keeps_it() {
+    let mut a = app("font-choose", "font_size = 1");
+    a.gfx = crate::gfx::Gfx::for_tests((10, 22));
+    a.dispatch(Action::OpenCommandLine);
+    for c in "font lilex".chars() {
+        a.dispatch(Action::CmdInsert(c));
+    }
+    frame_images(&mut a);
+    a.dispatch(Action::CmdSubmit);
+    frame_images(&mut a);
+    assert!(
+        a.config.font.eq_ignore_ascii_case("lilex"),
+        "{}",
+        a.config.font
+    );
+    assert!(!a.gfx.previewing());
+}

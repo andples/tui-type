@@ -421,6 +421,7 @@ impl App {
             ));
         }
 
+        crate::gfx::fonts::warm();
         let mut gfx = Gfx::disabled();
         if let Err(e) = gfx.configure_in_background(&config, &paths.fonts_dir) {
             warnings.push(e);
@@ -832,6 +833,7 @@ impl App {
         // Taken before rendering, so a second turning over meanwhile
         // costs at most one extra frame, never a missed one.
         self.drawn_clock = self.clock_view(Instant::now());
+        self.sync_font_preview();
         let mut images = Vec::new();
         terminal.draw(|f| images = ui::render(f, self))?;
         self.gfx.present(&images, terminal.backend_mut())?;
@@ -841,6 +843,16 @@ impl App {
             out.flush()?;
         }
         Ok(())
+    }
+
+    /// Draw in the font the `:font` palette hovers, the configured one
+    /// once it closes.
+    pub(crate) fn sync_font_preview(&mut self) {
+        match self.cmdline.preview_font().filter(|_| self.cmd_open) {
+            Some(spec) => self.gfx.preview_font(Some(spec), &self.paths.fonts_dir),
+            None if self.gfx.previewing() => self.gfx.end_font_preview(),
+            None => {}
+        }
     }
 
     /// Only wake up on a timer when something on screen is time-dependent

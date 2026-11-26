@@ -229,6 +229,13 @@ impl CommandLine {
             {
                 return Some(s.completion.clone());
             }
+            // A font is the one being previewed (`font azer` is Azeret
+            // Mono) unless it's a path or a fontconfig pattern.
+            if kind == ArgKind::Fonts
+                && arg.is_some_and(|a| !a.contains(['/', '\\', ':']) && !a.starts_with('~'))
+            {
+                return Some(s.completion.clone());
+            }
         }
         Some(self.input.trim().to_string())
     }
@@ -238,6 +245,15 @@ impl CommandLine {
     pub fn preview_theme(&self) -> Option<&str> {
         match self.stage {
             Stage::Arg(ArgKind::Themes) => self.selected().map(|s| s.label.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The font the user is hovering in a `font ...` completion, so the UI
+    /// can preview it live.
+    pub fn preview_font(&self) -> Option<&str> {
+        match self.stage {
+            Stage::Arg(ArgKind::Fonts) => self.selected().map(|s| s.label.as_str()),
             _ => None,
         }
     }
@@ -380,6 +396,26 @@ mod tests {
         for c in s.chars() {
             cl.insert(c, &comps());
         }
+    }
+
+    #[test]
+    fn enter_takes_the_previewed_font_unless_a_path_is_typed() {
+        let comps = Completions {
+            fonts: OnceCell::from(vec!["Azeret Mono".to_string(), "Lilex".to_string()]),
+            ..Default::default()
+        };
+        let mut cl = CommandLine::new();
+        cl.open(&comps);
+        for c in "font azer".chars() {
+            cl.insert(c, &comps);
+        }
+        assert_eq!(cl.preview_font(), Some("Azeret Mono"));
+        assert_eq!(cl.submit(&comps).as_deref(), Some("font Azeret Mono"));
+        cl.open(&comps);
+        for c in "font ~/fonts/a.ttf".chars() {
+            cl.insert(c, &comps);
+        }
+        assert_eq!(cl.submit(&comps).as_deref(), Some("font ~/fonts/a.ttf"));
     }
 
     #[test]
