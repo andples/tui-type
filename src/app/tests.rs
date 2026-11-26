@@ -347,7 +347,7 @@ fn the_font_palette_previews_the_highlighted_font() {
     assert!(frame_images(&mut a).is_empty(), "terminal font: no images");
 
     a.dispatch(Action::OpenCommandLine);
-    for c in "font lilex".chars() {
+    for c in "font cascadia".chars() {
         a.dispatch(Action::CmdInsert(c));
     }
     let images = frame_images(&mut a);
@@ -376,17 +376,13 @@ fn choosing_a_previewed_font_keeps_it() {
     let mut a = app("font-choose", "font_size = 1");
     a.gfx = crate::gfx::Gfx::for_tests((10, 22));
     a.dispatch(Action::OpenCommandLine);
-    for c in "font lilex".chars() {
+    for c in "font cascadia".chars() {
         a.dispatch(Action::CmdInsert(c));
     }
     frame_images(&mut a);
     a.dispatch(Action::CmdSubmit);
     frame_images(&mut a);
-    assert!(
-        a.config.font.eq_ignore_ascii_case("lilex"),
-        "{}",
-        a.config.font
-    );
+    assert_eq!(a.config.font, "Cascadia Code");
     assert!(!a.gfx.previewing());
 }
 
@@ -401,4 +397,50 @@ fn the_word_box_keeps_its_width_whatever_the_font() {
     let own = a.glyph_cols(a.config.font_size()) * a.config.line_chars() as f32;
     assert_ne!(own.ceil() as u16, width, "the fonts differ in width");
     assert_eq!(a.typing_width(), width);
+}
+
+/// Apply catalogue downloads until none are left.
+fn finish_downloads(a: &mut App) {
+    let start = Instant::now();
+    while a.fetcher.as_ref().is_some_and(|f| f.busy()) {
+        assert!(start.elapsed() < Duration::from_secs(10), "download hung");
+        std::thread::yield_now();
+        a.drain_catalog();
+    }
+}
+
+#[test]
+fn fonts_install_from_the_catalogue_and_come_off_again() {
+    let catalog = concat!(env!("CARGO_MANIFEST_DIR"), "/catalog");
+    let mut a = app("font-install", &format!("catalog = \"{catalog}\""));
+    a.execute(crate::command::Command::Install(Some("victor mono".into())));
+    finish_downloads(&mut a);
+    let dir = a.paths.fonts_dir.join("Victor Mono");
+    assert!(dir.join("latin.ttf").is_file(), "{:?}", a.notice_text());
+    assert!(dir.join("LICENSE").is_file());
+    assert_eq!(a.config.font, "Victor Mono", "installed and used");
+    assert!(a.completions.fonts().contains(&"Victor Mono".to_string()));
+    assert!(crate::gfx::fonts::resolve("Victor Mono", &a.paths.fonts_dir).is_ok());
+
+    a.execute(crate::command::Command::Uninstall("Victor Mono".into()));
+    assert!(!dir.exists());
+    assert_eq!(a.config.font, "", "back to the system monospace");
+    assert!(!a.completions.fonts().contains(&"Victor Mono".to_string()));
+}
+
+#[test]
+fn a_config_naming_a_font_that_moved_to_the_catalogue_gets_it_installed() {
+    let catalog = concat!(env!("CARGO_MANIFEST_DIR"), "/catalog");
+    let paths = scratch(
+        "font-moved",
+        &format!(
+            "server = \"http://127.0.0.1:9\"\nupdate_check = false\nsplash = false\ncatalog = \"{catalog}\"\nfont = \"Geist Mono\"\n"
+        ),
+        0,
+    );
+    let mut a = App::new(paths, None).unwrap();
+    assert!(a.install_missing());
+    finish_downloads(&mut a);
+    assert!(a.paths.fonts_dir.join("Geist Mono").is_dir());
+    assert_eq!(a.config.font, "Geist Mono");
 }

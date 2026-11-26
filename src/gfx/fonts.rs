@@ -32,41 +32,9 @@ macro_rules! bundled {
 pub const BUNDLED: &[Bundled] = &[
     bundled!("JetBrains Mono", "jetbrains-mono"),
     bundled!("Fira Code", "fira-code"),
-    bundled!("Source Code Pro", "source-code-pro"),
     bundled!("IBM Plex Mono", "ibm-plex-mono"),
     bundled!("Cascadia Code", "cascadia-code"),
-    bundled!("Roboto Mono", "roboto-mono"),
-    bundled!("Ubuntu Mono", "ubuntu-mono"),
-    bundled!("Inconsolata", "inconsolata"),
-    bundled!("Fira Mono", "fira-mono"),
-    bundled!("Noto Sans Mono", "noto-sans-mono"),
-    bundled!("Red Hat Mono", "red-hat-mono"),
-    bundled!("Overpass Mono", "overpass-mono"),
-    bundled!("Geist Mono", "geist-mono"),
-    bundled!("Atkinson Hyperlegible Mono", "atkinson-hyperlegible-mono"),
-    bundled!("DM Mono", "dm-mono"),
-    bundled!("Space Mono", "space-mono"),
     bundled!("Courier Prime", "courier-prime"),
-    bundled!("Victor Mono", "victor-mono"),
-    bundled!("Martian Mono", "martian-mono"),
-    bundled!("Anonymous Pro", "anonymous-pro"),
-    bundled!("PT Mono", "pt-mono"),
-    bundled!("Cousine", "cousine"),
-    bundled!("Azeret Mono", "azeret-mono"),
-    bundled!("Spline Sans Mono", "spline-sans-mono"),
-    bundled!("Chivo Mono", "chivo-mono"),
-    bundled!("Sometype Mono", "sometype-mono"),
-    bundled!("Fragment Mono", "fragment-mono"),
-    bundled!("Reddit Mono", "reddit-mono"),
-    bundled!("Kode Mono", "kode-mono"),
-    bundled!("Intel One Mono", "intel-one-mono"),
-    bundled!("Xanh Mono", "xanh-mono"),
-    bundled!("Lilex", "lilex"),
-    bundled!("Google Sans Code", "google-sans-code"),
-    bundled!("Oxygen Mono", "oxygen-mono"),
-    bundled!("Cutive Mono", "cutive-mono"),
-    bundled!("Syne Mono", "syne-mono"),
-    bundled!("Lekton", "lekton"),
 ];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -74,6 +42,9 @@ pub enum Source {
     Bundled(&'static str),
     /// A font file, and which face in it (a `.ttc` collection holds several).
     File(PathBuf, u32),
+    /// A folder in the fonts dir (an installed catalogue font): its font
+    /// files, the main one first.
+    Dir(PathBuf),
 }
 
 impl Source {
@@ -89,9 +60,100 @@ impl Source {
             Source::File(path, index) => std::fs::read(path)
                 .map(|d| vec![(d, *index)])
                 .map_err(|e| format!("{}: {e}", path.display())),
+            Source::Dir(dir) => {
+                let files = dir_files(dir);
+                if files.is_empty() {
+                    return Err(format!("{}: no font files", dir.display()));
+                }
+                files
+                    .iter()
+                    .map(|p| {
+                        std::fs::read(p)
+                            .map(|d| (d, 0))
+                            .map_err(|e| format!("{}: {e}", p.display()))
+                    })
+                    .collect()
+            }
         }
     }
 }
+
+/// The font files in a font folder, the main one first (`latin.ttf`
+/// before `latin-ext.ttf`).
+fn dir_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        })
+        .collect();
+    files.sort_by_key(|p| {
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+        let name = name.unwrap_or_default();
+        (name.len(), name)
+    });
+    files
+}
+
+/// The fonts in the fonts dir, by the name `:font` takes: folders
+/// (installed catalogue fonts) and font files (by stem). Unchecked.
+pub fn installed(fonts_dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(fonts_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let name = p.file_name()?.to_str()?;
+            if name.starts_with('.') {
+                return None;
+            }
+            if p.is_dir() {
+                return (!dir_files(&p).is_empty()).then(|| name.to_string());
+            }
+            let ext = p.extension()?.to_str()?.to_ascii_lowercase();
+            EXTENSIONS
+                .contains(&ext.as_str())
+                .then(|| p.file_stem()?.to_str().map(String::from))?
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Whether `name` is a bundled font (ignoring case and spacing).
+pub fn is_bundled(name: &str) -> bool {
+    bundled(name).is_some()
+}
+
+/// Fonts that were bundled before they moved to the catalogue: a config
+/// naming one gets it installed.
+pub const MOVED_TO_CATALOGUE: &[&str] = &[
+    "Source Code Pro",
+    "Roboto Mono",
+    "Ubuntu Mono",
+    "Inconsolata",
+    "Fira Mono",
+    "Noto Sans Mono",
+    "Red Hat Mono",
+    "Overpass Mono",
+    "Geist Mono",
+    "Atkinson Hyperlegible Mono",
+    "DM Mono",
+    "Space Mono",
+    "Victor Mono",
+    "Martian Mono",
+    "Anonymous Pro",
+    "PT Mono",
+    "Cousine",
+];
 
 fn bundled(name: &str) -> Option<&'static Bundled> {
     let want = normalize(name);
@@ -117,8 +179,8 @@ pub fn resolve(spec: &str, fonts_dir: &Path) -> Result<Source, String> {
     if expanded.is_file() {
         return Ok(Source::File(expanded, 0));
     }
-    if let Some(p) = in_fonts_dir(spec, fonts_dir) {
-        return Ok(Source::File(p, 0));
+    if let Some(source) = in_fonts_dir(spec, fonts_dir) {
+        return Ok(source);
     }
     if let Some(b) = bundled(spec) {
         return Ok(Source::Bundled(b.name));
@@ -220,9 +282,9 @@ fn system_families() -> Vec<String> {
     names.into_iter().collect()
 }
 
-/// A file in the fonts dir named `spec`, or `spec` plus a font extension,
-/// ignoring case (`MyFont` finds `myfont.TTF`).
-fn in_fonts_dir(spec: &str, fonts_dir: &Path) -> Option<PathBuf> {
+/// A folder or file in the fonts dir named `spec`, or a file named `spec`
+/// plus a font extension, ignoring case (`MyFont` finds `myfont.TTF`).
+fn in_fonts_dir(spec: &str, fonts_dir: &Path) -> Option<Source> {
     let entries = std::fs::read_dir(fonts_dir).ok()?;
     let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
     // An exact name first, then by extension order.
@@ -240,8 +302,11 @@ fn in_fonts_dir(spec: &str, fonts_dir: &Path) -> Option<PathBuf> {
                 .iter()
                 .find_map(|e| paths.iter().find(|p| name_is(p, &format!("{spec}.{e}"))))
         })
-        .filter(|p| p.is_file())
-        .cloned()
+        .filter(|p| p.is_file() || p.is_dir())
+        .map(|p| match p.is_dir() {
+            true => Source::Dir(p.clone()),
+            false => Source::File(p.clone(), 0),
+        })
 }
 
 /// Names to offer in the `:font` palette: bundled fonts, files in the fonts
@@ -252,6 +317,22 @@ pub fn list(fonts_dir: &Path) -> Vec<String> {
     if let Ok(entries) = std::fs::read_dir(fonts_dir) {
         for e in entries.flatten() {
             let p = e.path();
+            if p.is_dir() {
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                match dir_files(&p).first().map(|f| usable(f)) {
+                    _ if name.starts_with('.') => {}
+                    Some(Ok(())) => {
+                        names.insert(name.to_string());
+                    }
+                    Some(Err(e)) => crate::errlog::log(
+                        crate::errlog::Level::Warn,
+                        "font",
+                        format!("not offering {}: {e}", p.display()),
+                    ),
+                    None => {}
+                }
+                continue;
+            }
             let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
             if EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
                 && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
@@ -283,9 +364,13 @@ struct Match {
 
 /// Whether the font file parses and has the Latin letters (its first face).
 pub fn usable(path: &Path) -> Result<(), String> {
-    let data = std::fs::read(path).map_err(|e| e.to_string())?;
-    let font = fontdue::Font::from_bytes(data, fontdue::FontSettings::default())?;
-    match ('a'..='z').all(|c| font.lookup_glyph_index(c) != 0) {
+    usable_data(&std::fs::read(path).map_err(|e| e.to_string())?)
+}
+
+/// `usable` for font data in memory.
+pub fn usable_data(data: &[u8]) -> Result<(), String> {
+    let face = ttf_parser::Face::parse(data, 0).map_err(|e| e.to_string())?;
+    match ('a'..='z').all(|c| face.glyph_index(c).is_some()) {
         true => Ok(()),
         false => Err("no Latin letters".into()),
     }

@@ -1247,3 +1247,259 @@ main = "#7aa2f7"
 correct = "#c0caf5"
 error = "#f7768e"
 error_extra = "#db4b4b"
+
+[[fonts]]
+name = "anonymous-pro"
+display = "Anonymous Pro"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "atkinson-hyperlegible-mono"
+display = "Atkinson Hyperlegible Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "azeret-mono"
+display = "Azeret Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "chivo-mono"
+display = "Chivo Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "cousine"
+display = "Cousine"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "cutive-mono"
+display = "Cutive Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "dm-mono"
+display = "DM Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "fira-mono"
+display = "Fira Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "fragment-mono"
+display = "Fragment Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "geist-mono"
+display = "Geist Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "google-sans-code"
+display = "Google Sans Code"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "inconsolata"
+display = "Inconsolata"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "intel-one-mono"
+display = "Intel One Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "kode-mono"
+display = "Kode Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "lekton"
+display = "Lekton"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "lilex"
+display = "Lilex"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "martian-mono"
+display = "Martian Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "noto-sans-mono"
+display = "Noto Sans Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "overpass-mono"
+display = "Overpass Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "oxygen-mono"
+display = "Oxygen Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "pt-mono"
+display = "PT Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "red-hat-mono"
+display = "Red Hat Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "reddit-mono"
+display = "Reddit Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "roboto-mono"
+display = "Roboto Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "sometype-mono"
+display = "Sometype Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "source-code-pro"
+display = "Source Code Pro"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "space-mono"
+display = "Space Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "spline-sans-mono"
+display = "Spline Sans Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "syne-mono"
+display = "Syne Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "ubuntu-mono"
+display = "Ubuntu Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "victor-mono"
+display = "Victor Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]
+
+[[fonts]]
+name = "xanh-mono"
+display = "Xanh Mono"
+files = [
+    "latin.ttf",
+    "latin-ext.ttf",
+]

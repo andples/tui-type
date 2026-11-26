@@ -2,7 +2,8 @@
 //! per kind, narrowed by what's typed. Browsing the themes tab previews
 //! each theme. Under the list, a demo line typed like the typing screen:
 //! the highlighted language's words, or the current language's words in
-//! the highlighted theme.
+//! the highlighted theme. On the fonts tab an installed font's demo is
+//! drawn in that font (it's previewed like `:font` does).
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -14,10 +15,12 @@ use super::widgets::{Cell, Column, Row, SelectTable, Width, hints};
 use crate::app::App;
 use crate::catalog::menu::IndexState;
 use crate::catalog::{Item, ItemStatus, Kind, SAMPLE_WORDS, sample};
+use crate::gfx::ImageLine;
 
 const STATUS_W: u16 = 11;
 
-pub fn render(frame: &mut Frame, app: &App, area: Rect, p: &Palette) {
+pub fn render(frame: &mut Frame, app: &App, area: Rect, p: &Palette) -> Vec<ImageLine> {
+    let mut images = Vec::new();
     let col = content_column(area, app.config.content_width());
     let body = Rect::new(col.x, col.y + 2, col.width, col.height.saturating_sub(5));
     let menu = &app.catalog_menu;
@@ -72,6 +75,7 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect, p: &Palette) {
     let current = match tab {
         Kind::Language => app.config.language.as_str(),
         Kind::Theme => app.config.theme.as_str(),
+        Kind::Font => app.config.font.trim(),
     };
     let name_w = items.iter().map(|i| i.name.len()).max().unwrap_or(0).max(8) as u16;
     let mut columns = vec![
@@ -79,7 +83,7 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect, p: &Palette) {
         Column::new("", Width::Fixed(name_w + 1)),
     ];
     match tab {
-        Kind::Language => columns.push(Column::new("", Width::Min(0))),
+        Kind::Language | Kind::Font => columns.push(Column::new("", Width::Min(0))),
         Kind::Theme => {
             columns.extend((0..SWATCHES).map(|_| Column::new("", Width::Fixed(2))));
             columns.push(Column::new("", Width::Min(0)));
@@ -147,8 +151,16 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect, p: &Palette) {
             body.width.saturating_sub(4),
             DEMO_LINES,
         );
-        let lines = demo_lines(&words, demo_area.width as usize, p);
-        frame.render_widget(Paragraph::new(lines), demo_area);
+        let shown = (tab == Kind::Font && app.gfx.previewing())
+            .then(|| super::font_sample(app, demo_area, p))
+            .flatten();
+        match shown {
+            Some(line) => images.push(line),
+            None => {
+                let lines = demo_lines(&words, demo_area.width as usize, p);
+                frame.render_widget(Paragraph::new(lines), demo_area);
+            }
+        }
     }
 
     let hint = if menu.confirm_remove {
@@ -163,6 +175,7 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect, p: &Palette) {
         }
     };
     hints::render(frame, area, col, p, hint);
+    images
 }
 
 /// Rows the demo may take.
@@ -182,7 +195,7 @@ fn selected_demo(app: &App, items: &[Item], selected: usize) -> Option<Vec<Strin
                 .sample
                 .clone(),
         },
-        Kind::Theme => {
+        Kind::Theme | Kind::Font => {
             let l = app.languages.get_or_default(&app.config.language);
             sample(&l.words, SAMPLE_WORDS)
         }
@@ -254,7 +267,7 @@ fn row(app: &App, item: &Item, tab: Kind, current: bool) -> Row {
     };
     let mut cells = vec![dot, name];
     match tab {
-        Kind::Language => cells.push(Cell::dim(&item.detail)),
+        Kind::Language | Kind::Font => cells.push(Cell::dim(&item.detail)),
         Kind::Theme => {
             let theme = app
                 .themes

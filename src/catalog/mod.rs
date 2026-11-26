@@ -10,6 +10,12 @@
 //! `themes/<name>.toml` next to it. Installing writes the file into the
 //! matching config dir, where the registries pick it up like any user file.
 //!
+//! Fonts are folders, `fonts/<slug>/` holding the font's files (the
+//! first one listed is the main font), its license and a `font.toml`
+//! with its `display` name; installing writes
+//! them into `fonts/<Display Name>/` in the config dir, where `:font`
+//! finds them by that name.
+//!
 //! A language can offer modules (`modules.rs`): extra word lists in
 //! `languages/<language>/<module>.toml`, listed under the language's index
 //! entry.
@@ -21,7 +27,7 @@ pub mod worker;
 
 pub use menu::{CatalogMenu, Item, ItemStatus};
 pub use modules::ModuleRegistry;
-pub use worker::{CatalogEvent, Fetcher};
+pub use worker::{CatalogEvent, Fetcher, Payload};
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -48,15 +54,17 @@ const MAX_BYTES: u64 = 8 * 1024 * 1024;
 pub enum Kind {
     Language,
     Theme,
+    Font,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 2] = [Kind::Language, Kind::Theme];
+    pub const ALL: [Kind; 3] = [Kind::Language, Kind::Theme, Kind::Font];
 
     pub fn label(self) -> &'static str {
         match self {
             Kind::Language => "language",
             Kind::Theme => "theme",
+            Kind::Font => "font",
         }
     }
 
@@ -65,13 +73,16 @@ impl Kind {
         match self {
             Kind::Language => "languages",
             Kind::Theme => "themes",
+            Kind::Font => "fonts",
         }
     }
 
-    pub fn other(self) -> Kind {
+    /// The next tab on the install screen.
+    pub fn next(self) -> Kind {
         match self {
             Kind::Language => Kind::Theme,
-            Kind::Theme => Kind::Language,
+            Kind::Theme => Kind::Font,
+            Kind::Font => Kind::Language,
         }
     }
 }
@@ -101,6 +112,19 @@ pub struct LanguageEntry {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sample: Vec<String>,
 }
+
+/// A font as the index describes it. Its name is the folder's (a slug);
+/// `display` is what `:font` calls it once installed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FontEntry {
+    pub name: String,
+    pub display: String,
+    /// The font files in `fonts/<name>/`, the main font first.
+    pub files: Vec<String>,
+}
+
+/// The license file that goes with every catalogue font.
+pub const FONT_LICENSE: &str = "LICENSE";
 
 /// How many words the index samples from each language.
 pub const SAMPLE_WORDS: usize = 16;
@@ -141,6 +165,9 @@ pub fn checksum(text: &str) -> String {
 pub struct Index {
     pub languages: Vec<LanguageEntry>,
     pub themes: Vec<Theme>,
+    /// Absent in indexes from before fonts were in the catalogue.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fonts: Vec<FontEntry>,
 }
 
 impl Index {
@@ -152,6 +179,7 @@ impl Index {
         match kind {
             Kind::Language => self.languages.iter().map(|l| l.name.as_str()).collect(),
             Kind::Theme => self.themes.iter().map(|t| t.name.as_str()).collect(),
+            Kind::Font => self.fonts.iter().map(|f| f.display.as_str()).collect(),
         }
     }
 
@@ -161,7 +189,10 @@ impl Index {
 
     /// Which list `name` is in, languages first.
     pub fn kind_of(&self, name: &str) -> Option<Kind> {
-        Kind::ALL.into_iter().find(|k| self.contains(*k, name))
+        Kind::ALL
+            .into_iter()
+            .find(|k| self.contains(*k, name))
+            .or_else(|| self.font(name).map(|_| Kind::Font))
     }
 
     pub fn theme(&self, name: &str) -> Option<&Theme> {
@@ -170,6 +201,13 @@ impl Index {
 
     pub fn language(&self, name: &str) -> Option<&LanguageEntry> {
         self.languages.iter().find(|l| l.name == name)
+    }
+
+    /// A font by its display name, ignoring case.
+    pub fn font(&self, display: &str) -> Option<&FontEntry> {
+        self.fonts
+            .iter()
+            .find(|f| f.display.eq_ignore_ascii_case(display.trim()))
     }
 }
 
@@ -191,6 +229,7 @@ pub fn validate(kind: Kind, name: &str, text: &str) -> Result<(), String> {
         Kind::Theme => Theme::parse(text)
             .map(|t| t.name)
             .map_err(|e| e.to_string()),
+        Kind::Font => return Err(format!("font {name}: not a text file")),
     }
     .map_err(|e| format!("{kind} {name}: {e}"))?;
     if found != name {
@@ -208,6 +247,66 @@ pub fn install(dir: &Path, name: &str, text: &str) -> Result<PathBuf, String> {
     let path = dir.join(format!("{name}.toml"));
     crate::config::write_atomic(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path)
+}
+
+/// A font's folder in the config fonts dir: its display name, made safe
+/// for a file name.
+pub fn font_dir(fonts_dir: &Path, display: &str) -> Option<PathBuf> {
+    let display = display.trim();
+    let safe = !display.is_empty()
+        && display.len() <= 64
+        && !display.starts_with('.')
+        && display
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || " -_".contains(c));
+    safe.then(|| fonts_dir.join(display))
+}
+
+/// Write a fetched font's files into its folder in `fonts_dir`, replacing
+/// what was there. Staged in a sibling folder so a half-written font is
+/// never picked up.
+pub fn install_font(
+    fonts_dir: &Path,
+    display: &str,
+    files: &[(String, Vec<u8>)],
+) -> Result<PathBuf, String> {
+    let dir = font_dir(fonts_dir, display).ok_or_else(|| format!("bad font name `{display}`"))?;
+    let stage = fonts_dir.join(format!(".{display}.part"));
+    let err = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    let _ = std::fs::remove_dir_all(&stage);
+    std::fs::create_dir_all(&stage).map_err(|e| err(&stage, e))?;
+    for (name, data) in files {
+        if !valid_file_name(name) {
+            let _ = std::fs::remove_dir_all(&stage);
+            return Err(format!("bad file name `{name}`"));
+        }
+        let path = stage.join(name);
+        std::fs::write(&path, data).map_err(|e| err(&path, e))?;
+    }
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).map_err(|e| err(&dir, e))?;
+    }
+    std::fs::rename(&stage, &dir).map_err(|e| err(&dir, e))?;
+    Ok(dir)
+}
+
+/// Remove an installed font's folder. Whether there was one.
+pub fn uninstall_font(fonts_dir: &Path, display: &str) -> Result<bool, String> {
+    let Some(dir) = font_dir(fonts_dir, display).filter(|d| d.is_dir()) else {
+        return Ok(false);
+    };
+    std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    Ok(true)
+}
+
+/// A plain file name (`latin.ttf`), no path.
+fn valid_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
 }
 
 /// Remove every file in `dir` that defines `name` (whatever the file is
@@ -278,9 +377,14 @@ impl Source {
     }
 
     fn get(&self, rel: &str) -> Result<String, String> {
+        String::from_utf8(self.get_bytes(rel)?)
+            .map_err(|_| format!("couldn't read the catalogue ({rel}: not text)"))
+    }
+
+    fn get_bytes(&self, rel: &str) -> Result<Vec<u8>, String> {
         let Some(agent) = &self.agent else {
             let path = Path::new(&self.base).join(rel);
-            return std::fs::read_to_string(&path).map_err(|e| {
+            return std::fs::read(&path).map_err(|e| {
                 if e.kind() == std::io::ErrorKind::NotFound {
                     NOT_FOUND.to_string()
                 } else {
@@ -296,8 +400,29 @@ impl Source {
         resp.body_mut()
             .with_config()
             .limit(MAX_BYTES)
-            .read_to_string()
+            .read_to_vec()
             .map_err(|e| format!("couldn't read the catalogue ({url}: {e})"))
+    }
+
+    /// A font's files and license, the main font checked to draw Latin
+    /// letters.
+    pub fn fetch_font(&self, font: &FontEntry) -> Result<Vec<(String, Vec<u8>)>, String> {
+        if !valid_name(&font.name) {
+            return Err(format!("bad name `{}`", font.name));
+        }
+        let mut out = Vec::new();
+        for file in font.files.iter().map(String::as_str).chain([FONT_LICENSE]) {
+            if !valid_file_name(file) {
+                return Err(format!("font {}: bad file name `{file}`", font.display));
+            }
+            let data = self
+                .get_bytes(&format!("{}/{}/{file}", Kind::Font.dir(), font.name))
+                .map_err(|e| format!("font {}: {e}", font.display))?;
+            out.push((file.to_string(), data));
+        }
+        let main = &out.first().ok_or("font with no files")?.1;
+        crate::gfx::fonts::usable_data(main).map_err(|e| format!("font {}: {e}", font.display))?;
+        Ok(out)
     }
 
     pub fn index(&self) -> Result<Index, String> {
@@ -387,6 +512,24 @@ mod tests {
     }
 
     #[test]
+    fn install_then_uninstall_a_font() {
+        let dir = temp_dir("font");
+        let files = vec![("latin.ttf".to_string(), b"x".to_vec())];
+        let path = install_font(&dir, "My Mono", &files).unwrap();
+        assert_eq!(path, dir.join("My Mono"));
+        assert!(path.join("latin.ttf").is_file());
+        // Reinstalling replaces it.
+        install_font(&dir, "My Mono", &files).unwrap();
+        assert!(install_font(&dir, "../x", &files).is_err());
+        let bad = vec![("../x.ttf".to_string(), Vec::new())];
+        assert!(install_font(&dir, "Bad", &bad).is_err());
+        assert!(!dir.join("Bad").exists());
+        assert!(uninstall_font(&dir, "My Mono").unwrap());
+        assert!(!uninstall_font(&dir, "My Mono").unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn local_source() {
         let dir = temp_dir("source");
         std::fs::create_dir_all(dir.join("themes")).unwrap();
@@ -416,7 +559,7 @@ mod tests {
         }
         let src = Source::new(root.to_str().unwrap());
         let mut expected = Index::default();
-        for kind in Kind::ALL {
+        for kind in [Kind::Language, Kind::Theme] {
             let mut names: Vec<String> = std::fs::read_dir(root.join(kind.dir()))
                 .unwrap()
                 .flatten()
@@ -463,8 +606,42 @@ mod tests {
                         });
                     }
                     Kind::Theme => expected.themes.push(Theme::parse(&text).unwrap()),
+                    Kind::Font => unreachable!(),
                 }
             }
+        }
+        let mut fonts: Vec<String> = std::fs::read_dir(root.join(Kind::Font.dir()))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .filter_map(|e| e.file_name().to_str().map(String::from))
+            .collect();
+        fonts.sort();
+        for name in fonts {
+            let dir = root.join(Kind::Font.dir()).join(&name);
+            let mut files: Vec<String> = std::fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .filter_map(|e| e.file_name().to_str().map(String::from))
+                .filter(|f| f.ends_with(".ttf") || f.ends_with(".otf"))
+                .collect();
+            // `latin.ttf` before `latin-ext.ttf`: the main font first.
+            files.sort_by_key(|f| (f.len(), f.clone()));
+            assert!(dir.join(FONT_LICENSE).is_file(), "{name} has no LICENSE");
+            // `font.toml` names it (variable fonts' own names carry a weight).
+            #[derive(Deserialize)]
+            struct Meta {
+                display: String,
+            }
+            let meta = std::fs::read_to_string(dir.join("font.toml")).unwrap();
+            let display = toml::from_str::<Meta>(&meta).unwrap().display;
+            let entry = FontEntry {
+                name,
+                display,
+                files,
+            };
+            src.fetch_font(&entry).unwrap();
+            expected.fonts.push(entry);
         }
         let text = format!(
             "# Generated from the files in this directory: TTYP_BLESS=1 cargo test catalog_index\n\n{}",
@@ -495,6 +672,13 @@ mod tests {
                     .is_none(),
                 "{} is built in",
                 t.name
+            );
+        }
+        for f in &expected.fonts {
+            assert!(
+                !crate::gfx::fonts::is_bundled(&f.display),
+                "{} is bundled",
+                f.display
             );
         }
     }

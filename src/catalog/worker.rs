@@ -6,6 +6,17 @@ use std::thread;
 
 use super::{Index, Kind, Source};
 
+/// What a fetch brings back: a language or theme file, or a font's files.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Payload {
+    Text(String),
+    /// A font's name as the catalogue spells it, and its files.
+    Font {
+        display: String,
+        files: Vec<(String, Vec<u8>)>,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum CatalogEvent {
     Index(Result<Index, String>),
@@ -15,7 +26,7 @@ pub enum CatalogEvent {
         kind: Option<Kind>,
         name: String,
         use_it: bool,
-        result: Result<(Kind, String), String>,
+        result: Result<(Kind, Payload), String>,
     },
     /// A language module's file, fetched and validated.
     ModuleFetched {
@@ -108,7 +119,18 @@ impl Fetcher {
                             .ok_or_else(|| format!("`{name}` is not in the catalogue"))
                     }),
                 }
-                .and_then(|k| src.fetch(k, &name).map(|text| (k, text)));
+                .and_then(|k| match k {
+                    Kind::Font => {
+                        let index = src.index()?;
+                        let font = index
+                            .font(&name)
+                            .ok_or_else(|| format!("font {name}: not in the catalogue"))?;
+                        let display = font.display.clone();
+                        src.fetch_font(font)
+                            .map(|files| (k, Payload::Font { display, files }))
+                    }
+                    _ => src.fetch(k, &name).map(|t| (k, Payload::Text(t))),
+                });
                 CatalogEvent::Fetched {
                     kind,
                     name,

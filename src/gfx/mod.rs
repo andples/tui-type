@@ -278,6 +278,12 @@ impl Gfx {
         Ok(())
     }
 
+    /// Load the font again on the next `configure` (its files changed).
+    pub fn forget_font(&mut self) {
+        self.end_font_preview();
+        self.font_spec = None;
+    }
+
     /// Show text in the font `spec` names until `end_font_preview` (or in
     /// the configured font again for `None`). A font that can't be loaded
     /// is skipped and logged.
@@ -649,6 +655,10 @@ fn load_checked(spec: &str, fonts_dir: &Path) -> Result<Face, String> {
     let faces: Vec<(&[u8], u32)> = files.iter().map(|(d, i)| (d.as_slice(), *i)).collect();
     let (short, name) = match &source {
         fonts::Source::Bundled(name) => (name.to_string(), format!("font `{name}`")),
+        fonts::Source::Dir(dir) => (
+            spec.trim().to_string(),
+            format!("font `{}` ({})", spec.trim(), dir.display()),
+        ),
         fonts::Source::File(path, _) => {
             let file = path.file_name().map_or_else(
                 || path.display().to_string(),

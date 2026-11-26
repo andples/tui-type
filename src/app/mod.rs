@@ -422,6 +422,7 @@ impl App {
         }
 
         crate::gfx::fonts::warm();
+        let installed_fonts = crate::gfx::fonts::installed(&paths.fonts_dir);
         let mut gfx = Gfx::disabled();
         if let Err(e) = gfx.configure_in_background(&config, &paths.fonts_dir) {
             warnings.push(e);
@@ -456,7 +457,7 @@ impl App {
             languages,
             profiles,
             profile_menu: ProfileMenu::default(),
-            catalog_menu: CatalogMenu::default(),
+            catalog_menu: CatalogMenu::with_fonts(installed_fonts),
             modules,
             module_menu: ModuleMenu::default(),
             hud_selection: Selection::wrapping(crate::config::HudItem::ALL.len()),
@@ -853,9 +854,19 @@ impl App {
 
     /// Draw in the font the `:font` palette hovers, the configured one
     /// once it closes.
+    /// The install screen's fonts tab previews the highlighted installed
+    /// font the same way.
     pub(crate) fn sync_font_preview(&mut self) {
-        match self.cmdline.preview_font().filter(|_| self.cmd_open) {
-            Some(spec) => self.gfx.preview_font(Some(spec), &self.paths.fonts_dir),
+        let browsing = (self.screen == Screen::Catalog
+            && !self.cmd_open
+            && self.catalog_menu.tab == crate::catalog::Kind::Font)
+            .then(|| self.catalog_menu.selected(&self.themes, &self.languages))
+            .flatten()
+            .filter(|item| item.status.is_installed())
+            .map(|item| item.name);
+        let hovered = self.cmdline.preview_font().filter(|_| self.cmd_open);
+        match hovered.map(str::to_string).or(browsing) {
+            Some(spec) => self.gfx.preview_font(Some(&spec), &self.paths.fonts_dir),
             None if self.gfx.previewing() => self.gfx.end_font_preview(),
             None => {}
         }

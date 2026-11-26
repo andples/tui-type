@@ -63,7 +63,7 @@ pub fn render(frame: &mut Frame, app: &App) -> Vec<ImageLine> {
         Screen::Missed => missed::render(frame, app, body, &p),
         Screen::Help => help::render(frame, app, body, &p),
         Screen::Profiles => profiles::render(frame, app, body, &p),
-        Screen::Catalog => catalog::render(frame, app, body, &p),
+        Screen::Catalog => images = catalog::render(frame, app, body, &p),
         Screen::Modules => modules::render(frame, app, body, &p),
         Screen::Hud => hud::render(frame, app, body, &p),
         Screen::Login => login::render(frame, app, body, &p),
@@ -84,7 +84,7 @@ pub fn render(frame: &mut Frame, app: &App) -> Vec<ImageLine> {
         let popup_top = command_line::popup_top(app, area);
         images.retain(|l| l.area.bottom() <= popup_top);
         if images.is_empty() && app.gfx.previewing() {
-            images.extend(font_sample(frame, app, area, popup_top, &p));
+            images.extend(palette_sample(frame, app, area, popup_top, &p));
         }
     } else if let Some(msg) = app.notice_text() {
         let bottom = Rect::new(col.x, area.bottom().saturating_sub(1), col.width, 1);
@@ -97,27 +97,36 @@ pub fn render(frame: &mut Frame, app: &App) -> Vec<ImageLine> {
 /// its own (the terminal font size, or a screen without images).
 const FONT_SAMPLE: &str = "the quick brown fox jumps over the lazy dog 0123456789";
 
+/// The size `font_sample` draws at; its rows are `SAMPLE_ROWS`.
+const SAMPLE_LEVEL: u8 = 2;
+pub const SAMPLE_ROWS: u16 = 2;
+
 /// A line of `FONT_SAMPLE` in the hovered font just above the palette.
-fn font_sample(
+fn palette_sample(
     frame: &mut Frame,
     app: &App,
     area: Rect,
     popup_top: u16,
     p: &Palette,
 ) -> Option<ImageLine> {
-    let size = crate::config::FontSize::from_level(2);
-    let m = app.gfx.metrics(size)?;
-    let rows = size.cell_dims().1;
     // Lined up with the palette, running on to the right gutter.
     let list = content_column(area, app.screen_width());
     let wide = content_column(area, u16::MAX);
-    let col = Rect::new(list.x, 0, wide.right().saturating_sub(list.x), 1);
     // A blank row between the sample and the list.
-    let y = popup_top.checked_sub(rows + 1)?;
-    let rect = Rect::new(col.x, y, col.width, rows);
+    let y = popup_top.checked_sub(SAMPLE_ROWS + 1)?;
+    let rect = Rect::new(list.x, y, wide.right().saturating_sub(list.x), SAMPLE_ROWS);
     frame.render_widget(Block::default().style(p.base()), rect);
+    font_sample(app, rect, p)
+}
+
+/// `FONT_SAMPLE` in the font being drawn with, cut to fit `rect` (its
+/// height is `SAMPLE_ROWS`); `None` without real-font text.
+pub fn font_sample(app: &App, rect: Rect, p: &Palette) -> Option<ImageLine> {
+    let size = crate::config::FontSize::from_level(SAMPLE_LEVEL);
+    debug_assert_eq!(size.cell_dims().1, SAMPLE_ROWS);
+    let m = app.gfx.metrics(size)?;
     let adv = app.gfx.advancer(m.geom.px)?;
-    let room = col.width as f32 * m.cell_w as f32;
+    let room = rect.width as f32 * m.cell_w as f32;
     let mut pen = 0.0;
     let glyphs = FONT_SAMPLE
         .chars()
@@ -127,5 +136,8 @@ fn font_sample(
         })
         .map(|c| typing::to_glyph((c, p.fg()), p))
         .collect();
-    Some(ImageLine { area: rect, glyphs })
+    Some(ImageLine {
+        area: Rect::new(rect.x, rect.y, rect.width, SAMPLE_ROWS),
+        glyphs,
+    })
 }

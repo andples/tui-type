@@ -68,6 +68,10 @@ pub struct CatalogMenu {
     pub tab: Kind,
     languages: Selection,
     themes: Selection,
+    fonts: Selection,
+    /// Fonts in the config fonts dir (folders and files), by the name
+    /// `:font` knows them by; kept current by the app.
+    pub installed_fonts: Vec<String>,
     /// Asking before removing the selected item.
     pub confirm_remove: bool,
     pub index: IndexState,
@@ -83,6 +87,8 @@ impl Default for CatalogMenu {
             tab: Kind::Language,
             languages: Selection::wrapping(0),
             themes: Selection::wrapping(0),
+            fonts: Selection::wrapping(0),
+            installed_fonts: Vec::new(),
             confirm_remove: false,
             index: IndexState::NotLoaded,
             installing: Vec::new(),
@@ -92,10 +98,19 @@ impl Default for CatalogMenu {
 }
 
 impl CatalogMenu {
+    /// A fresh menu knowing the fonts in the fonts dir.
+    pub fn with_fonts(installed_fonts: Vec<String>) -> Self {
+        Self {
+            installed_fonts,
+            ..Default::default()
+        }
+    }
+
     pub fn selection(&self, kind: Kind) -> &Selection {
         match kind {
             Kind::Language => &self.languages,
             Kind::Theme => &self.themes,
+            Kind::Font => &self.fonts,
         }
     }
 
@@ -103,6 +118,7 @@ impl CatalogMenu {
         match kind {
             Kind::Language => &mut self.languages,
             Kind::Theme => &mut self.themes,
+            Kind::Font => &mut self.fonts,
         }
     }
 
@@ -149,7 +165,10 @@ impl CatalogMenu {
         langs: &LanguageRegistry,
     ) -> Vec<Item> {
         let index = self.index();
-        let in_catalogue = |name: &str| index.is_some_and(|i| i.contains(kind, name));
+        let in_catalogue = |name: &str| match kind {
+            Kind::Font => index.is_some_and(|i| i.font(name).is_some()),
+            _ => index.is_some_and(|i| i.contains(kind, name)),
+        };
         let mut items: BTreeMap<String, Item> = BTreeMap::new();
         let installed: Vec<(String, String, bool)> = match kind {
             Kind::Language => langs
@@ -163,6 +182,15 @@ impl CatalogMenu {
             Kind::Theme => themes
                 .names()
                 .map(|n| (n.to_string(), String::new(), ThemeRegistry::is_builtin(n)))
+                .collect(),
+            Kind::Font => crate::gfx::fonts::BUNDLED
+                .iter()
+                .map(|b| (b.name.to_string(), String::new(), true))
+                .chain(
+                    self.installed_fonts
+                        .iter()
+                        .map(|n| (n.clone(), String::new(), false)),
+                )
                 .collect(),
         };
         for (name, detail, builtin) in installed {
@@ -193,6 +221,12 @@ impl CatalogMenu {
                     .themes
                     .iter()
                     .map(|t| (t.name.clone(), String::new()))
+                    .collect(),
+                Kind::Font => index
+                    .fonts
+                    .iter()
+                    .filter(|f| !items.keys().any(|k| k.eq_ignore_ascii_case(&f.display)))
+                    .map(|f| (f.display.clone(), String::new()))
                     .collect(),
             };
             for (name, detail) in offered {
@@ -234,7 +268,7 @@ impl CatalogMenu {
 
     pub fn switch_tab(&mut self) {
         self.confirm_remove = false;
-        self.tab = self.tab.other();
+        self.tab = self.tab.next();
     }
 
     /// Put the cursor on `name` in `kind`'s tab, if it's listed.
@@ -328,6 +362,11 @@ mod tests {
                     sample: Vec::new(),
                 }],
                 themes: vec![nord],
+                fonts: vec![crate::catalog::FontEntry {
+                    name: "victor-mono".into(),
+                    display: "Victor Mono".into(),
+                    files: vec!["latin.ttf".into()],
+                }],
             }),
             ..Default::default()
         }
@@ -393,6 +432,23 @@ mod tests {
         let index = menu_with_index().index().unwrap().clone();
         m.set_index(index, &themes, &langs);
         assert_eq!(m.selected(&themes, &langs).unwrap().name, "english_1k");
+    }
+
+    #[test]
+    fn the_fonts_tab_lists_bundled_installed_and_available_fonts() {
+        let mut m = menu_with_index();
+        m.installed_fonts = vec!["Mine".into()];
+        let (themes, langs) = (ThemeRegistry::builtin(), LanguageRegistry::builtin());
+        let items = m.items(Kind::Font, &themes, &langs);
+        let status = |n: &str| items.iter().find(|i| i.name == n).unwrap().status;
+        assert_eq!(status("JetBrains Mono"), ItemStatus::BuiltIn);
+        assert_eq!(status("Mine"), ItemStatus::Local);
+        assert_eq!(status("Victor Mono"), ItemStatus::Available);
+        m.installed_fonts.push("Victor Mono".into());
+        let items = m.items(Kind::Font, &themes, &langs);
+        let victor: Vec<_> = items.iter().filter(|i| i.name == "Victor Mono").collect();
+        assert_eq!(victor.len(), 1);
+        assert_eq!(victor[0].status, ItemStatus::Installed);
     }
 
     #[test]

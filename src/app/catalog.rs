@@ -3,7 +3,7 @@
 
 use super::action::{Action, CatalogAction};
 use super::{App, Screen};
-use crate::catalog::{self, CatalogEvent, Fetcher, Kind, menu::IndexState};
+use crate::catalog::{self, CatalogEvent, Fetcher, Kind, Payload, menu::IndexState};
 use crate::command::Command;
 use crate::language::LanguageRegistry;
 use crate::test::Status;
@@ -20,10 +20,11 @@ impl App {
         self.catalog_menu.query.clear();
         self.load_index(false);
         self.sync_catalog();
-        // Start on the language and theme in use.
+        // Start on the language, theme and font in use.
         for (kind, current) in [
             (Kind::Language, self.config.language.clone()),
             (Kind::Theme, self.config.theme.clone()),
+            (Kind::Font, self.config.font.clone()),
         ] {
             let items = self.catalog_menu.items(kind, &self.themes, &self.languages);
             self.catalog_menu.select_name(kind, &current, &items);
@@ -70,8 +71,8 @@ impl App {
             C::Down => self.catalog_menu.move_by(1, len),
             C::Top => self.catalog_menu.jump(false, len),
             C::Bottom => self.catalog_menu.jump(true, len),
-            // Languages → themes → the custom page → languages.
-            C::SwitchTab if kind == Kind::Theme => {
+            // Languages → themes → fonts → the custom page → languages.
+            C::SwitchTab if kind == Kind::Font => {
                 self.catalog_menu.confirm_remove = false;
                 self.open_custom();
             }
@@ -174,7 +175,12 @@ impl App {
             } => {
                 self.catalog_menu.installing.retain(|(_, n)| *n != name);
                 match result {
-                    Ok((kind, text)) => self.finish_install(kind, &name, &text, use_it),
+                    Ok((kind, Payload::Text(text))) => {
+                        self.finish_install(kind, &name, &text, use_it)
+                    }
+                    Ok((_, Payload::Font { display, files })) => {
+                        self.finish_font(&display, &files, use_it)
+                    }
                     Err(e) => self.report("catalog", e),
                 }
                 self.sync_catalog();
@@ -194,8 +200,16 @@ impl App {
             }
             return;
         }
-        if !catalog::valid_name(name) {
-            self.notify(format!("no language or theme called `{name}`"));
+        let font = kind == Some(Kind::Font)
+            || self
+                .catalog_menu
+                .index()
+                .is_some_and(|i| i.font(name).is_some());
+        // Without the index a name that isn't a file name may still be a
+        // font; the download looks it up.
+        let unknown = kind.is_some() || self.catalog_menu.index().is_some();
+        if !font && unknown && !catalog::valid_name(name) {
+            self.notify(format!("no language, theme or font called `{name}`"));
             return;
         }
         let Some(fetcher) = &mut self.fetcher else {
@@ -210,6 +224,33 @@ impl App {
             self.catalog_menu.installing.push((k, name.to_string()));
         }
         self.notify(format!("installing {name}…"));
+    }
+
+    /// A downloaded font: write its folder, then use it if asked (or if
+    /// the config already names it, load it now).
+    fn finish_font(&mut self, display: &str, files: &[(String, Vec<u8>)], use_it: bool) {
+        if let Err(e) = catalog::install_font(&self.paths.fonts_dir, display, files) {
+            self.report("catalog", format!("could not install font {display}: {e}"));
+            return;
+        }
+        self.reload_fonts();
+        self.notify(format!("installed font {display}"));
+        if use_it {
+            self.use_item(Kind::Font, display);
+        } else if self.config.font.trim().eq_ignore_ascii_case(display) {
+            self.gfx.forget_font();
+            if let Err(e) = self.apply_graphics() {
+                self.report("font", e);
+            }
+        }
+    }
+
+    /// After fonts were installed or removed: the install screen's list
+    /// and the `:font` completions.
+    fn reload_fonts(&mut self) {
+        self.catalog_menu.installed_fonts = crate::gfx::fonts::installed(&self.paths.fonts_dir);
+        self.completions.fonts = std::cell::OnceCell::new();
+        self.refresh_catalog_lists();
     }
 
     fn finish_install(&mut self, kind: Kind, name: &str, text: &str, use_it: bool) {
@@ -236,6 +277,7 @@ impl App {
         let in_use = match kind {
             Kind::Language => self.config.language == name,
             Kind::Theme => self.config.theme == name,
+            Kind::Font => false,
         };
         if in_use && kind == Kind::Language && self.engine.status() == Status::Idle {
             self.rebuild_test();
@@ -254,9 +296,14 @@ impl App {
         let builtin = match kind {
             Kind::Language => LanguageRegistry::is_builtin(name),
             Kind::Theme => ThemeRegistry::is_builtin(name),
+            Kind::Font => crate::gfx::fonts::is_bundled(name),
         };
         if builtin {
             self.notify(format!("{kind} {name} is built in"));
+            return;
+        }
+        if kind == Kind::Font {
+            self.uninstall_font(name);
             return;
         }
         let dir = self.catalog_dir(kind).to_path_buf();
@@ -303,10 +350,41 @@ impl App {
         self.sync_catalog();
     }
 
+    /// Remove an installed font (its folder, or a loose file in the fonts
+    /// dir); the font in use goes back to the system monospace.
+    fn uninstall_font(&mut self, name: &str) {
+        let dir = &self.paths.fonts_dir;
+        let removed = match catalog::uninstall_font(dir, name) {
+            Ok(true) => Ok(true),
+            Ok(false) => remove_font_file(dir, name),
+            Err(e) => Err(e),
+        };
+        match removed {
+            Ok(true) => {}
+            Ok(false) => {
+                self.notify(format!("`{name}` isn't installed"));
+                return;
+            }
+            Err(e) => {
+                self.report("catalog", format!("could not remove font {name}: {e}"));
+                return;
+            }
+        }
+        self.reload_fonts();
+        self.notify(format!("removed font {name}"));
+        if self.config.font.trim().eq_ignore_ascii_case(name) {
+            self.execute(Command::Font(String::new()));
+            self.save_config();
+        }
+        self.sync_catalog();
+    }
+
     fn use_item(&mut self, kind: Kind, name: &str) {
         match kind {
             Kind::Language => self.execute(Command::Language(name.to_string())),
             Kind::Theme => self.execute(Command::Theme(name.to_string())),
+            // `:font` says which font it is.
+            Kind::Font => return self.execute(Command::Font(name.to_string())),
         }
         self.notify_more(format!("{kind} {name}"));
     }
@@ -316,6 +394,14 @@ impl App {
             Kind::Language => self.languages.get(name).is_some(),
             // On macOS `utheme` needs no file: it follows utheme live.
             Kind::Theme => self.theme_installed(name),
+            Kind::Font => {
+                crate::gfx::fonts::is_bundled(name)
+                    || self
+                        .catalog_menu
+                        .installed_fonts
+                        .iter()
+                        .any(|f| f.eq_ignore_ascii_case(name.trim()))
+            }
         }
     }
 
@@ -323,6 +409,7 @@ impl App {
         match kind {
             Kind::Language => &self.paths.languages_dir,
             Kind::Theme => &self.paths.themes_dir,
+            Kind::Font => &self.paths.fonts_dir,
         }
     }
 
@@ -343,10 +430,12 @@ impl App {
         let c = &mut self.completions;
         c.themes = themes.names().map(str::to_string).collect();
         c.languages = languages.names().map(str::to_string).collect();
+        let fonts = &self.catalog_menu.installed_fonts;
         c.removable = languages
             .names()
             .filter(|n| !LanguageRegistry::is_builtin(n))
             .chain(themes.names().filter(|n| !ThemeRegistry::is_builtin(n)))
+            .chain(fonts.iter().map(String::as_str))
             .map(str::to_string)
             .collect();
         c.installable = match self.catalog_menu.index() {
@@ -359,6 +448,7 @@ impl App {
                         .filter(move |n| match k {
                             Kind::Language => languages.get(n).is_none(),
                             Kind::Theme => themes.get(n).is_none(),
+                            Kind::Font => !fonts.iter().any(|f| f.eq_ignore_ascii_case(n)),
                         })
                         .map(str::to_string)
                 })
@@ -466,6 +556,33 @@ impl App {
                 any = true;
             }
         }
+        // A font that moved from the binary to the catalogue.
+        let font = self.config.font.trim().to_string();
+        let moved = crate::gfx::fonts::MOVED_TO_CATALOGUE
+            .iter()
+            .any(|f| f.eq_ignore_ascii_case(&font));
+        if moved && !self.is_installed(Kind::Font, &font) {
+            self.install(Some(Kind::Font), &font, false);
+            any = true;
+        }
         any
     }
+}
+
+/// Remove a font file in the fonts dir named `name` (by stem). Whether
+/// there was one.
+fn remove_font_file(fonts_dir: &std::path::Path, name: &str) -> Result<bool, String> {
+    let entries = match std::fs::read_dir(fonts_dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("{}: {e}", fonts_dir.display())),
+    };
+    for p in entries.flatten().map(|e| e.path()) {
+        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        if p.is_file() && stem.eq_ignore_ascii_case(name) {
+            std::fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
