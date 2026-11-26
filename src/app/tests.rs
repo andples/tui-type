@@ -389,3 +389,16 @@ fn choosing_a_previewed_font_keeps_it() {
     );
     assert!(!a.gfx.previewing());
 }
+
+#[test]
+fn the_word_box_keeps_its_width_whatever_the_font() {
+    let mut a = app("font-width", "font_size = 3");
+    a.gfx = crate::gfx::Gfx::for_tests((10, 22));
+    let width = a.typing_width();
+    let dir = a.paths.fonts_dir.clone();
+    a.gfx.preview_font(Some("Courier Prime"), &dir);
+    assert!(a.gfx.previewing());
+    let own = a.glyph_cols(a.config.font_size()) * a.config.line_chars() as f32;
+    assert_ne!(own.ceil() as u16, width, "the fonts differ in width");
+    assert_eq!(a.typing_width(), width);
+}

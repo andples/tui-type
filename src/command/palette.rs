@@ -10,7 +10,8 @@ use std::path::PathBuf;
 
 use super::{ArgKind, CommandSpec, arg_candidates, find_spec};
 
-const MAX_SUGGESTIONS: usize = 8;
+/// Suggestions shown at once; the rest scroll into view.
+pub const MAX_SUGGESTIONS: usize = 8;
 
 /// Live data the palette needs to complete arguments.
 #[derive(Debug, Clone, Default)]
@@ -65,7 +66,10 @@ pub struct CommandLine {
     /// Cursor position in chars.
     pub cursor: usize,
     pub selected: usize,
+    /// Every match, best first; `visible` is the window shown.
     pub suggestions: Vec<Suggestion>,
+    /// First suggestion shown.
+    offset: usize,
     /// Message from the last executed command, shown in place of the palette.
     pub message: Option<String>,
     /// The highlight was moved with ↑/↓ since the input last changed, so
@@ -88,6 +92,7 @@ impl CommandLine {
             cursor: 0,
             selected: 0,
             suggestions: Vec::new(),
+            offset: 0,
             message: None,
             navigated: false,
             stage: Stage::Command,
@@ -107,6 +112,7 @@ impl CommandLine {
         self.cursor = 0;
         self.suggestions.clear();
         self.selected = 0;
+        self.offset = 0;
     }
 
     pub fn insert(&mut self, c: char, comps: &Completions) {
@@ -157,18 +163,37 @@ impl CommandLine {
         self.cursor = self.input.chars().count();
     }
 
+    /// Down: the next suggestion, scrolling the list; stops at the last.
     pub fn select_next(&mut self) {
         if !self.suggestions.is_empty() {
-            self.selected = (self.selected + 1) % self.suggestions.len();
+            self.selected = (self.selected + 1).min(self.suggestions.len() - 1);
             self.navigated = true;
+            self.scroll_to_selected();
         }
     }
 
+    /// Up: the previous suggestion; stops at the first.
     pub fn select_prev(&mut self) {
         if !self.suggestions.is_empty() {
-            self.selected = (self.selected + self.suggestions.len() - 1) % self.suggestions.len();
+            self.selected = self.selected.saturating_sub(1);
             self.navigated = true;
+            self.scroll_to_selected();
         }
+    }
+
+    fn scroll_to_selected(&mut self) {
+        if self.selected < self.offset {
+            self.offset = self.selected;
+        } else if self.selected >= self.offset + MAX_SUGGESTIONS {
+            self.offset = self.selected + 1 - MAX_SUGGESTIONS;
+        }
+    }
+
+    /// The suggestions on screen and the index of the first.
+    pub fn visible(&self) -> (usize, &[Suggestion]) {
+        let end = (self.offset + MAX_SUGGESTIONS).min(self.suggestions.len());
+        let start = self.offset.min(end);
+        (start, &self.suggestions[start..end])
     }
 
     pub fn selected(&self) -> Option<&Suggestion> {
@@ -268,6 +293,7 @@ impl CommandLine {
 
     fn refresh(&mut self, comps: &Completions) {
         self.selected = 0;
+        self.offset = 0;
         self.navigated = false;
         let input = self.input.trim_start().to_string();
         let (head, rest) = match input.split_once(char::is_whitespace) {
@@ -326,11 +352,7 @@ impl CommandLine {
             }
         }
         scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.label.cmp(&b.1.label)));
-        scored
-            .into_iter()
-            .map(|(_, s)| s)
-            .take(MAX_SUGGESTIONS)
-            .collect()
+        scored.into_iter().map(|(_, s)| s).collect()
     }
 
     /// Fuzzy-match `items`, best first; ties go alphabetically, or keep
@@ -354,12 +376,7 @@ impl CommandLine {
         } else {
             scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.label.cmp(&b.1.label)));
         }
-        let max = if ordered {
-            crate::online::players::RECENT_FOLLOWS
-        } else {
-            MAX_SUGGESTIONS
-        };
-        scored.into_iter().map(|(_, s)| s).take(max).collect()
+        scored.into_iter().map(|(_, s)| s).collect()
     }
 }
 
@@ -419,10 +436,34 @@ mod tests {
     }
 
     #[test]
+    fn down_scrolls_through_every_match_and_stops_at_the_end() {
+        let mut cl = CommandLine::new();
+        cl.open(&comps());
+        let n = cl.suggestions.len();
+        assert!(n > MAX_SUGGESTIONS);
+        for _ in 0..MAX_SUGGESTIONS {
+            cl.select_next();
+        }
+        let (first, shown) = cl.visible();
+        assert_eq!((first, shown.len()), (1, MAX_SUGGESTIONS));
+        assert_eq!(cl.selected, MAX_SUGGESTIONS);
+        for _ in 0..n + 5 {
+            cl.select_next();
+        }
+        assert_eq!(cl.selected, n - 1);
+        assert_eq!(cl.visible().0, n - MAX_SUGGESTIONS);
+        for _ in 0..n + 5 {
+            cl.select_prev();
+        }
+        assert_eq!((cl.selected, cl.visible().0), (0, 0));
+    }
+
+    #[test]
     fn empty_lists_all_commands() {
         let mut cl = CommandLine::new();
         cl.open(&comps());
-        assert_eq!(cl.suggestions.len(), MAX_SUGGESTIONS);
+        assert_eq!(cl.visible().1.len(), MAX_SUGGESTIONS);
+        assert_eq!(cl.suggestions.len(), super::super::COMMANDS.len());
         assert_eq!(cl.stage, Stage::Command);
     }
 

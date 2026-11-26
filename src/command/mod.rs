@@ -246,7 +246,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         usage: "[family|file]",
         help: "font for sizes 2+ (empty = system monospace)",
         arg: ArgKind::Fonts,
-        requires_arg: false,
+        requires_arg: true,
     },
     CommandSpec {
         name: "wordsperline",
@@ -567,6 +567,10 @@ pub fn parse(line: &str) -> Result<Command, String> {
         "numbers" => Command::Numbers(opt_on_off(rest)?),
         "fontsize" => Command::FontSize(opt_range(rest, FONT_SIZE_RANGE)?),
         "wordsperline" => Command::WordsPerLine(opt_range(rest, WORDS_PER_LINE_RANGE)?),
+        // `monospace` is the system's monospace font, stored as "".
+        "font" if rest.eq_ignore_ascii_case(crate::gfx::fonts::SYSTEM_MONO) => {
+            Command::Font(String::new())
+        }
         "font" => Command::Font(rest.to_string()),
         "zen" => Command::Zen(opt_on_off(rest)?),
         "pace" => Command::Pace(Pace::parse(need(spec.usage)?)?),
@@ -849,6 +853,7 @@ mod tests {
         assert_eq!(parse("width 20"), Ok(Command::WordsPerLine(Some(20))));
         assert!(parse("wpl 2").is_err());
         assert_eq!(parse("font"), Ok(Command::Font(String::new())));
+        assert_eq!(parse("font monospace"), Ok(Command::Font(String::new())));
         assert_eq!(
             parse("font JetBrains Mono"),
             Ok(Command::Font("JetBrains Mono".into()))

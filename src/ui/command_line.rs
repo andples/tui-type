@@ -12,7 +12,7 @@ use crate::app::App;
 /// First row the command line and its suggestions occupy.
 pub fn popup_top(app: &App, area: Rect) -> u16 {
     let bottom = area.bottom().saturating_sub(1);
-    bottom - app.cmdline.suggestions.len().min(bottom as usize) as u16
+    bottom - app.cmdline.visible().1.len().min(bottom as usize) as u16
 }
 
 pub fn render(frame: &mut Frame, app: &App, area: Rect, p: &Palette) {
@@ -21,16 +21,16 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect, p: &Palette) {
     let cl = &app.cmdline;
 
     // Suggestions grow upward from the input line.
-    let n = cl.suggestions.len().min(bottom.y as usize);
-    let label_w = cl
-        .suggestions
+    let (first, shown) = cl.visible();
+    let n = shown.len().min(bottom.y as usize);
+    let label_w = shown
         .iter()
         .map(|s| s.label.chars().count())
         .max()
         .unwrap_or(0);
-    for (i, s) in cl.suggestions.iter().take(n).enumerate() {
+    for (i, s) in shown.iter().take(n).enumerate() {
         let y = bottom.y - n as u16 + i as u16;
-        let selected = i == cl.selected;
+        let selected = first + i == cl.selected;
         let line = Line::from(vec![
             cursor::lead(p, selected),
             Span::styled(
@@ -53,6 +53,16 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect, p: &Palette) {
         Span::styled(cl.input.clone(), p.fg()),
     ]);
     frame.render_widget(Paragraph::new(line), bottom);
+    // Where the highlight is when the list runs past the popup.
+    if cl.suggestions.len() > shown.len() {
+        let pos = format!("{}/{}", cl.selected + 1, cl.suggestions.len());
+        frame.render_widget(
+            Paragraph::new(pos)
+                .style(p.sub())
+                .alignment(ratatui::layout::Alignment::Right),
+            bottom,
+        );
+    }
     let cursor_x = bottom.x + 1 + cl.cursor as u16;
     frame.set_cursor_position(Position::new(
         cursor_x.min(bottom.right().saturating_sub(1)),

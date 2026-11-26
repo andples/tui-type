@@ -667,10 +667,16 @@ impl App {
         }
     }
 
-    /// Width of the word box in columns; with a real font it follows the
-    /// font's average character width.
+    /// Width of the word box in columns. With a real font it's what the
+    /// bundled reference font needs, so changing font doesn't resize the
+    /// box; the words wrap to it.
     pub fn typing_width(&self) -> u16 {
-        let cols = self.config.line_chars() as f32 * self.glyph_cols(self.config.font_size());
+        let size = self.config.font_size();
+        let per_char = self
+            .gfx
+            .reference_cols(size)
+            .unwrap_or_else(|| self.glyph_cols(size));
+        let cols = self.config.line_chars() as f32 * per_char;
         cols.ceil() as u16
     }
 

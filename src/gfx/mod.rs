@@ -154,6 +154,9 @@ const PREVIEW_CACHE: usize = 6;
 
 pub struct Gfx {
     supported: bool,
+    /// The first bundled font, which sets the word box's width whatever
+    /// font draws in it (loaded on first use).
+    reference: OnceCell<Option<Face>>,
     face: FaceSlot,
     /// The `font` setting `face` was loaded from (the hovered font's
     /// while previewing).
@@ -188,6 +191,7 @@ impl Gfx {
     pub fn disabled() -> Self {
         Self {
             supported: false,
+            reference: OnceCell::new(),
             face: FaceSlot::default(),
             font_spec: None,
             preview: None,
@@ -423,6 +427,18 @@ impl Gfx {
             cell_w,
             cell_h,
         })
+    }
+
+    /// Average terminal columns a character of the reference font takes at
+    /// `size`, so the word box keeps its width whichever font is chosen.
+    pub fn reference_cols(&self, size: FontSize) -> Option<f32> {
+        let m = self.metrics(size)?;
+        let face = self
+            .reference
+            .get_or_init(|| Face::from_files(fonts::BUNDLED[0].files).ok())
+            .as_ref()?;
+        let px = face.geom(m.geom.height).px;
+        Some(face.mean_advance(px) / m.cell_w as f32)
     }
 
     pub fn advance(&self, ch: char, px: f32) -> f32 {

@@ -98,9 +98,12 @@ fn bundled(name: &str) -> Option<&'static Bundled> {
     BUNDLED.iter().find(|b| normalize(b.name) == want)
 }
 
+/// The `:font` choice for the system's monospace font (`font = ""`).
+pub const SYSTEM_MONO: &str = "monospace";
+
 pub fn resolve(spec: &str, fonts_dir: &Path) -> Result<Source, String> {
     let spec = spec.trim();
-    if spec.is_empty() {
+    if spec.is_empty() || spec.eq_ignore_ascii_case(SYSTEM_MONO) {
         return Ok(fc_match("monospace")
             .map(|m| Source::File(m.path, m.index))
             .unwrap_or(Source::Bundled(BUNDLED[0].name)));
@@ -267,7 +270,9 @@ pub fn list(fonts_dir: &Path) -> Vec<String> {
         }
     }
     names.extend(system_families());
-    names.into_iter().collect()
+    std::iter::once(SYSTEM_MONO.to_string())
+        .chain(names)
+        .collect()
 }
 
 struct Match {
