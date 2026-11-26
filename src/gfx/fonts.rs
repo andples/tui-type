@@ -50,6 +50,21 @@ pub const BUNDLED: &[Bundled] = &[
     bundled!("Anonymous Pro", "anonymous-pro"),
     bundled!("PT Mono", "pt-mono"),
     bundled!("Cousine", "cousine"),
+    bundled!("Azeret Mono", "azeret-mono"),
+    bundled!("Spline Sans Mono", "spline-sans-mono"),
+    bundled!("Chivo Mono", "chivo-mono"),
+    bundled!("Sometype Mono", "sometype-mono"),
+    bundled!("Fragment Mono", "fragment-mono"),
+    bundled!("Reddit Mono", "reddit-mono"),
+    bundled!("Kode Mono", "kode-mono"),
+    bundled!("Intel One Mono", "intel-one-mono"),
+    bundled!("Xanh Mono", "xanh-mono"),
+    bundled!("Lilex", "lilex"),
+    bundled!("Google Sans Code", "google-sans-code"),
+    bundled!("Oxygen Mono", "oxygen-mono"),
+    bundled!("Cutive Mono", "cutive-mono"),
+    bundled!("Syne Mono", "syne-mono"),
+    bundled!("Lekton", "lekton"),
 ];
 
 #[derive(Debug, PartialEq, Eq)]
