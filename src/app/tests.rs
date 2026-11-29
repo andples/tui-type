@@ -482,3 +482,30 @@ fn the_fonts_tab_previews_fonts_before_they_are_installed() {
     );
     assert!(crate::gfx::fonts::resolve(&spec, &crate::gfx::fonts::Lookup::default()).is_ok());
 }
+
+#[test]
+fn space_picks_what_enter_would_where_it_isnt_text() {
+    // The palette: after ↑/↓, space takes the highlighted command, then
+    // the highlighted value.
+    let mut a = app("space-palette", "");
+    a.dispatch(Action::OpenCommandLine);
+    for c in "fonts".chars() {
+        a.dispatch(Action::CmdInsert(c));
+    }
+    a.dispatch(Action::CmdInsert(' '));
+    assert_eq!(a.cmdline.input, "fonts ", "not arrowed: just a space");
+    a.dispatch(Action::CloseCommandLine);
+    a.dispatch(Action::OpenCommandLine);
+    for c in "font".chars() {
+        a.dispatch(Action::CmdInsert(c));
+    }
+    a.dispatch(Action::CmdSelectNext);
+    a.dispatch(Action::CmdSelectPrev);
+    a.dispatch(Action::CmdInsert(' '));
+    assert_eq!(a.cmdline.input, "font ");
+    a.dispatch(Action::CmdSelectNext);
+    let want = a.cmdline.selected().unwrap().label.clone();
+    a.dispatch(Action::CmdInsert(' '));
+    assert!(!a.cmd_open);
+    assert_eq!(a.config.font, want);
+}

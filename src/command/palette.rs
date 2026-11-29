@@ -195,6 +195,16 @@ impl CommandLine {
         (start, &self.suggestions[start..end])
     }
 
+    /// The highlight was moved with ↑/↓ since the input last changed.
+    pub fn navigated(&self) -> bool {
+        self.navigated
+    }
+
+    /// Suggestions are argument values, not commands.
+    pub fn completing_arg(&self) -> bool {
+        matches!(self.stage, Stage::Arg(_))
+    }
+
     pub fn selected(&self) -> Option<&Suggestion> {
         self.suggestions.get(self.selected)
     }

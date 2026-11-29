@@ -21,6 +21,8 @@ pub struct InputContext {
     pub profile_menu: ProfileInput,
     /// The install screen is asking whether to remove something.
     pub catalog_confirm: bool,
+    /// Something is typed in the install screen's search (space is text).
+    pub catalog_searching: bool,
     /// The landing screen's intro is still being typed out.
     pub splash_playing: bool,
     /// What the landing screen offers.
@@ -113,7 +115,9 @@ pub fn map_key(key: KeyEvent, ctx: InputContext) -> Action {
             _ => Action::Nop,
         },
         Screen::Profiles => map_profiles(key, ctx.profile_menu),
-        Screen::Catalog => map_catalog(key, ctrl || alt, ctx.catalog_confirm),
+        Screen::Catalog => {
+            map_catalog(key, ctrl || alt, ctx.catalog_confirm, ctx.catalog_searching)
+        }
         Screen::Modules => map_modules(key),
         Screen::Hud => map_hud(key),
         Screen::Login => match key.code {
@@ -130,7 +134,7 @@ pub fn map_key(key: KeyEvent, ctx: InputContext) -> Action {
                 KeyCode::Down | KeyCode::Char('j') => u(U::Down),
                 KeyCode::Home | KeyCode::Char('g') => u(U::Top),
                 KeyCode::End | KeyCode::Char('G') => u(U::Bottom),
-                KeyCode::Enter => u(U::Open),
+                KeyCode::Enter | KeyCode::Char(' ') => u(U::Open),
                 KeyCode::Char('f') => u(U::Follow),
                 KeyCode::Esc | KeyCode::Char('q') => u(U::Close),
                 KeyCode::Char(':') => Action::OpenCommandLine,
@@ -142,14 +146,18 @@ pub fn map_key(key: KeyEvent, ctx: InputContext) -> Action {
         Screen::Custom => map_custom(key, ctrl || alt, ctx.custom),
         Screen::CustomEdit => map_custom_edit(key, ctrl || alt, ctx.custom),
         Screen::Graph => match key.code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter | KeyCode::Char(' ') => {
                 Action::Board(BoardAction::CloseGraph)
             }
             KeyCode::Char(':') => Action::OpenCommandLine,
             _ => Action::Nop,
         },
         Screen::Stats => match key.code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Tab | KeyCode::Enter => Action::Back,
+            KeyCode::Esc
+            | KeyCode::Char('q')
+            | KeyCode::Tab
+            | KeyCode::Enter
+            | KeyCode::Char(' ') => Action::Back,
             KeyCode::Char(':') => Action::OpenCommandLine,
             KeyCode::Down | KeyCode::Char('j') => Action::History(ListMove::By(1)),
             KeyCode::Up | KeyCode::Char('k') => Action::History(ListMove::By(-1)),
@@ -164,7 +172,7 @@ pub fn map_key(key: KeyEvent, ctx: InputContext) -> Action {
             _ => Action::Nop,
         },
         Screen::Missed => match key.code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => Action::Back,
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter | KeyCode::Char(' ') => Action::Back,
             KeyCode::Char(':') => Action::OpenCommandLine,
             KeyCode::Right | KeyCode::Char('l') | KeyCode::Tab => Action::MissedStep(1),
             KeyCode::Left | KeyCode::Char('h') | KeyCode::BackTab => Action::MissedStep(-1),
@@ -176,7 +184,11 @@ pub fn map_key(key: KeyEvent, ctx: InputContext) -> Action {
             _ => Action::Nop,
         },
         Screen::Help => match key.code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Tab | KeyCode::Enter => Action::Back,
+            KeyCode::Esc
+            | KeyCode::Char('q')
+            | KeyCode::Tab
+            | KeyCode::Enter
+            | KeyCode::Char(' ') => Action::Back,
             KeyCode::Char(':') => Action::OpenCommandLine,
             KeyCode::Down | KeyCode::Char('j') => Action::ScrollDown,
             KeyCode::Up | KeyCode::Char('k') => Action::ScrollUp,
@@ -253,7 +265,7 @@ fn map_leaderboard(key: KeyEvent, ctrl: bool) -> Action {
         KeyCode::Char('a') => b(B::NextPeriod),
         KeyCode::Char('[') => b(B::PrevDay),
         KeyCode::Char(']') => b(B::NextDay),
-        KeyCode::Enter => b(B::Open),
+        KeyCode::Enter | KeyCode::Char(' ') => b(B::Open),
         KeyCode::Char('p') => b(B::Profile),
         KeyCode::Char('f') => b(B::ToggleFollowing),
         KeyCode::Esc | KeyCode::Char('q') => Action::Back,
@@ -298,7 +310,7 @@ fn map_players(key: KeyEvent, modified: bool, editing: bool) -> Action {
         KeyCode::Char('j') => p(P::Down),
         KeyCode::Home | KeyCode::Char('g') => p(P::Top),
         KeyCode::End | KeyCode::Char('G') => p(P::Bottom),
-        KeyCode::Char('p') => p(P::Open),
+        KeyCode::Char('p') | KeyCode::Char(' ') => p(P::Open),
         KeyCode::Char('f') => p(P::Follow),
         KeyCode::Char('/') | KeyCode::Char('s') => p(P::Edit),
         KeyCode::Left | KeyCode::Right | KeyCode::Char('h') | KeyCode::Char('l') => p(P::SwitchTab),
@@ -336,7 +348,7 @@ fn map_custom(key: KeyEvent, modified: bool, mode: CustomInput) -> Action {
         KeyCode::Down | KeyCode::Char('j') => c(C::Down),
         KeyCode::Home | KeyCode::Char('g') => c(C::Top),
         KeyCode::End | KeyCode::Char('G') => c(C::Bottom),
-        KeyCode::Enter => c(C::Use),
+        KeyCode::Enter | KeyCode::Char(' ') => c(C::Use),
         KeyCode::Char('n') | KeyCode::Char('a') => c(C::New),
         KeyCode::Char('e') => c(C::Edit),
         KeyCode::Char('x') | KeyCode::Char('d') | KeyCode::Delete => c(C::Remove),
@@ -426,7 +438,7 @@ fn map_modules(key: KeyEvent) -> Action {
     }
 }
 
-fn map_catalog(key: KeyEvent, modified: bool, confirm: bool) -> Action {
+fn map_catalog(key: KeyEvent, modified: bool, confirm: bool, searching: bool) -> Action {
     use CatalogAction as C;
     let c = |a| Action::Catalog(a);
     if confirm {
@@ -449,6 +461,8 @@ fn map_catalog(key: KeyEvent, modified: bool, confirm: bool) -> Action {
         KeyCode::End => c(C::Bottom),
         KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right => c(C::SwitchTab),
         KeyCode::Enter => c(C::Use),
+        // Space is a selection key until a search is being typed.
+        KeyCode::Char(' ') if !searching => c(C::Use),
         KeyCode::Delete => c(C::Remove),
         KeyCode::Backspace => c(C::SearchBackspace),
         KeyCode::Esc => c(C::Escape),
@@ -569,6 +583,7 @@ mod tests {
             test_status: status,
             profile_menu: ProfileInput::List,
             catalog_confirm: false,
+            catalog_searching: false,
             splash_playing: false,
             splash_menu: SplashMenu::Offline,
             splash_idle: false,
@@ -577,6 +592,31 @@ mod tests {
             custom: CustomInput::List,
             practicing: false,
         }
+    }
+
+    #[test]
+    fn space_selects_on_lists_but_is_text_in_searches() {
+        let space = key(KeyCode::Char(' '), KeyModifiers::NONE);
+        let mut c = ctx(Screen::Catalog, false, Status::Idle);
+        assert_eq!(map_key(space, c), Action::Catalog(CatalogAction::Use));
+        c.catalog_searching = true;
+        assert_eq!(
+            map_key(space, c),
+            Action::Catalog(CatalogAction::SearchChar(' '))
+        );
+        let c = ctx(Screen::Leaderboard, false, Status::Idle);
+        assert_eq!(map_key(space, c), Action::Board(BoardAction::Open));
+        let mut c = ctx(Screen::Players, false, Status::Idle);
+        assert_eq!(map_key(space, c), Action::Players(PlayersAction::Open));
+        c.players_editing = true;
+        assert_eq!(
+            map_key(space, c),
+            Action::Players(PlayersAction::SearchChar(' '))
+        );
+        let c = ctx(Screen::Custom, false, Status::Idle);
+        assert_eq!(map_key(space, c), Action::Custom(CustomAction::Use));
+        let c = ctx(Screen::Typing, false, Status::Idle);
+        assert_eq!(map_key(space, c), Action::TypeChar(' '));
     }
 
     #[test]

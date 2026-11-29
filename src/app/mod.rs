@@ -1101,6 +1101,7 @@ impl App {
             test_status: self.engine.status(),
             profile_menu: self.profile_input(),
             catalog_confirm: self.catalog_menu.confirm_remove,
+            catalog_searching: !self.catalog_menu.query.is_empty(),
             splash_playing: !self.splash_frame().done,
             splash_idle: self.screen == Screen::Splash && self.idle.typing(),
             splash_menu: self.splash_menu(),
@@ -1249,6 +1250,15 @@ impl App {
                 self.cmdline.open(&self.completions);
             }
             Action::CloseCommandLine => self.close_command_line(),
+            // After ↑/↓, space picks the highlighted suggestion like Tab
+            // (a command) or Enter (an argument) would.
+            Action::CmdInsert(' ') if self.cmdline.navigated() => {
+                if self.cmdline.completing_arg() {
+                    self.dispatch(Action::CmdSubmit);
+                } else if !self.cmdline.accept(&self.completions) {
+                    self.cmdline.insert(' ', &self.completions);
+                }
+            }
             Action::CmdInsert(c) => self.cmdline.insert(c, &self.completions),
             Action::CmdBackspace => {
                 if !self.cmdline.backspace(&self.completions) {
