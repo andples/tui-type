@@ -162,6 +162,14 @@ impl App {
                 crate::errlog::error("catalog", format!("catalogue index: {e}"));
                 self.catalog_menu.index = IndexState::Failed(e);
             }
+            CatalogEvent::FontPreview { display, result } => {
+                let saved = result.and_then(|files| {
+                    catalog::install_font(&self.paths.font_previews_dir, &display, &files)
+                });
+                if let Err(e) = saved {
+                    crate::errlog::warn("catalog", format!("font preview {display}: {e}"));
+                }
+            }
             CatalogEvent::ModuleFetched {
                 language,
                 module,

@@ -163,10 +163,31 @@ fn bundled(name: &str) -> Option<&'static Bundled> {
 /// The `:font` choice for the system's monospace font (`font = ""`).
 pub const SYSTEM_MONO: &str = "monospace";
 
-pub fn resolve(spec: &str, fonts_dir: &Path) -> Result<Source, String> {
+/// Where `resolve` and `list` look: the fonts dir always, installed
+/// system fonts only with the `system_fonts` setting on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Lookup {
+    pub dir: PathBuf,
+    pub system: bool,
+}
+
+impl Lookup {
+    pub fn new(dir: &Path, system: bool) -> Self {
+        Self {
+            dir: dir.to_path_buf(),
+            system,
+        }
+    }
+}
+
+/// The font `spec` names. Empty is the system monospace font with system
+/// fonts on, else the first bundled font.
+pub fn resolve(spec: &str, lookup: &Lookup) -> Result<Source, String> {
+    let fonts_dir = lookup.dir.as_path();
     let spec = spec.trim();
     if spec.is_empty() || spec.eq_ignore_ascii_case(SYSTEM_MONO) {
-        return Ok(fc_match("monospace")
+        let system = lookup.system.then(|| fc_match("monospace")).flatten();
+        return Ok(system
             .map(|m| Source::File(m.path, m.index))
             .unwrap_or(Source::Bundled(BUNDLED[0].name)));
     }
@@ -179,6 +200,9 @@ pub fn resolve(spec: &str, fonts_dir: &Path) -> Result<Source, String> {
     if expanded.is_file() {
         return Ok(Source::File(expanded, 0));
     }
+    if expanded.is_absolute() && expanded.is_dir() {
+        return Ok(Source::Dir(expanded));
+    }
     if let Some(source) = in_fonts_dir(spec, fonts_dir) {
         return Ok(source);
     }
@@ -187,6 +211,12 @@ pub fn resolve(spec: &str, fonts_dir: &Path) -> Result<Source, String> {
     }
     // A fontconfig pattern (`Family:style=Bold`) names its family first.
     let family = spec.split(':').next().unwrap_or("").trim();
+    if !lookup.system {
+        return Err(match system_face(family) {
+            Some(_) => format!("font `{spec}` is a system font; :systemfonts on to use it"),
+            None => format!("font `{spec}` not found"),
+        });
+    }
     let matched = fc_match(spec);
     // fc-match always answers with *something*; only accept it when it is
     // the family that was asked for.
@@ -312,7 +342,8 @@ fn in_fonts_dir(spec: &str, fonts_dir: &Path) -> Option<Source> {
 /// Names to offer in the `:font` palette: bundled fonts, files in the fonts
 /// dir that can draw text, and installed families that have the Latin
 /// letters. Files left out are logged.
-pub fn list(fonts_dir: &Path) -> Vec<String> {
+pub fn list(lookup: &Lookup) -> Vec<String> {
+    let fonts_dir = lookup.dir.as_path();
     let mut names: BTreeSet<String> = BUNDLED.iter().map(|b| b.name.to_string()).collect();
     if let Ok(entries) = std::fs::read_dir(fonts_dir) {
         for e in entries.flatten() {
@@ -349,6 +380,9 @@ pub fn list(fonts_dir: &Path) -> Vec<String> {
                 }
             }
         }
+    }
+    if !lookup.system {
+        return names.into_iter().collect();
     }
     names.extend(system_families());
     std::iter::once(SYSTEM_MONO.to_string())
@@ -419,6 +453,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn system_fonts_only_when_switched_on() {
+        let off = Lookup::new(Path::new("/nonexistent"), false);
+        assert_eq!(resolve("", &off), Ok(Source::Bundled("JetBrains Mono")));
+        let names = list(&off);
+        assert!(!names.contains(&SYSTEM_MONO.to_string()));
+        assert!(names.iter().all(|n| is_bundled(n)), "{names:?}");
+        let on = Lookup::new(Path::new("/nonexistent"), true);
+        assert_eq!(list(&on)[0], SYSTEM_MONO);
+    }
+
+    #[test]
     fn family_match_ignores_case_and_spacing() {
         let fams = "JetBrainsMono Nerd Font,JetBrainsMono NF";
         assert!(family_matches("jetbrainsmono nerd font", fams));
@@ -429,8 +474,11 @@ mod tests {
     #[test]
     fn bundled_fonts_resolve_and_parse() {
         let dir = Path::new("/nonexistent");
-        assert_eq!(resolve("fira code", dir), Ok(Source::Bundled("Fira Code")));
-        assert!(list(dir).contains(&"Cascadia Code".to_string()));
+        assert_eq!(
+            resolve("fira code", &Lookup::new(dir, false)),
+            Ok(Source::Bundled("Fira Code"))
+        );
+        assert!(list(&Lookup::new(dir, false)).contains(&"Cascadia Code".to_string()));
         for b in BUNDLED {
             let fonts: Vec<fontdue::Font> = b
                 .files
@@ -454,14 +502,20 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("MyFont.otf");
         std::fs::write(&file, b"x").unwrap();
-        assert_eq!(resolve("MyFont", &dir), Ok(Source::File(file.clone(), 0)));
-        assert_eq!(resolve("myfont", &dir), Ok(Source::File(file.clone(), 0)));
         assert_eq!(
-            resolve(file.to_str().unwrap(), &dir),
+            resolve("MyFont", &Lookup::new(&dir, false)),
+            Ok(Source::File(file.clone(), 0))
+        );
+        assert_eq!(
+            resolve("myfont", &Lookup::new(&dir, false)),
+            Ok(Source::File(file.clone(), 0))
+        );
+        assert_eq!(
+            resolve(file.to_str().unwrap(), &Lookup::new(&dir, false)),
             Ok(Source::File(file, 0))
         );
         assert!(
-            !list(&dir).contains(&"MyFont".to_string()),
+            !list(&Lookup::new(&dir, false)).contains(&"MyFont".to_string()),
             "not a font: not offered"
         );
         let real = concat!(
@@ -474,12 +528,15 @@ mod tests {
             "/assets/fonts/fira-code-latin-ext.ttf"
         );
         std::fs::copy(ext, dir.join("NoLetters.ttf")).unwrap();
-        let names = list(&dir);
+        let names = list(&Lookup::new(&dir, false));
         assert!(names.contains(&"Good".to_string()));
         assert!(!names.contains(&"NoLetters".to_string()));
         let upper = dir.join("Other.TTF");
         std::fs::write(&upper, b"x").unwrap();
-        assert_eq!(resolve("Other", &dir), Ok(Source::File(upper, 0)));
+        assert_eq!(
+            resolve("Other", &Lookup::new(&dir, false)),
+            Ok(Source::File(upper, 0))
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

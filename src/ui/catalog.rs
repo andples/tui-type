@@ -151,11 +151,14 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect, p: &Palette) -> Vec<Imag
             body.width.saturating_sub(4),
             DEMO_LINES,
         );
-        let shown = (tab == Kind::Font && app.gfx.previewing())
-            .then(|| super::font_sample(app, demo_area, p))
-            .flatten();
+        let shown = app
+            .font_tab_spec()
+            .filter(|spec| app.gfx.shows(spec))
+            .and_then(|_| super::font_sample(app, demo_area, p));
         match shown {
             Some(line) => images.push(line),
+            // A font still downloading for its preview: no stand-in text.
+            None if tab == Kind::Font && app.gfx.supported() => {}
             None => {
                 let lines = demo_lines(&words, demo_area.width as usize, p);
                 frame.render_widget(Paragraph::new(lines), demo_area);

@@ -48,6 +48,8 @@ pub enum Command {
     Hud(Option<(HudItem, Option<bool>)>),
     /// Strip each language's boilerplate; `None` toggles.
     TrimSyntax(Option<bool>),
+    /// Offer installed system fonts in `:font`.
+    SystemFonts(Option<bool>),
     /// `None` opens the config menu; a name switches that config on.
     ConfigProfile(Option<String>),
     /// `:pm`: practise your most-missed words.
@@ -327,6 +329,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         requires_arg: false,
     },
     CommandSpec {
+        name: "systemfonts",
+        aliases: &["system_fonts", "sysfonts"],
+        usage: "[on|off]",
+        help: "offer this machine's fonts in :font",
+        arg: ArgKind::OnOff,
+        requires_arg: false,
+    },
+    CommandSpec {
         name: "trimsyntax",
         aliases: &["trim", "trim_syntax"],
         usage: "[on|off]",
@@ -586,6 +596,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
             },
         ),
         "trimsyntax" => Command::TrimSyntax(opt_on_off(rest)?),
+        "systemfonts" => Command::SystemFonts(opt_on_off(rest)?),
         "pbeffect" => Command::PbEffect(PbEffect::parse(need(spec.usage)?)?),
         "keyboard" => Command::Keyboard(Keyboard::parse(need(spec.usage)?)?),
         "lines" => Command::Lines(opt_range(rest, LINES_RANGE)?),

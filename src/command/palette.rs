@@ -6,7 +6,6 @@ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 use std::cell::OnceCell;
-use std::path::PathBuf;
 
 use super::{ArgKind, CommandSpec, arg_candidates, find_spec};
 
@@ -21,9 +20,9 @@ pub struct Completions {
     /// Font names, listed the first time something asks (`fonts`): that
     /// runs `fc-list`, which startup shouldn't wait on.
     pub fonts: OnceCell<Vec<String>>,
-    /// Where `fonts` looks for font files besides the bundled and
-    /// installed ones.
-    pub fonts_dir: PathBuf,
+    /// Where `fonts` looks besides the bundled fonts: the fonts dir, and
+    /// system fonts if they're on.
+    pub font_lookup: crate::gfx::fonts::Lookup,
     pub profiles: Vec<String>,
     /// Catalogue entries not installed yet (empty until the index loads).
     pub installable: Vec<String>,
@@ -37,10 +36,10 @@ pub struct Completions {
 }
 
 impl Completions {
-    /// Bundled fonts, files in `fonts_dir` and installed monospace families.
+    /// Bundled fonts, the fonts dir's, and system fonts if they're on.
     pub fn fonts(&self) -> &[String] {
         self.fonts
-            .get_or_init(|| crate::gfx::fonts::list(&self.fonts_dir))
+            .get_or_init(|| crate::gfx::fonts::list(&self.font_lookup))
     }
 }
 

@@ -13,6 +13,11 @@ pub(super) fn scratch(name: &str, config: &str, history: usize) -> Paths {
     let (c, d) = (dir.join("config"), dir.join("data"));
     std::fs::create_dir_all(&c).unwrap();
     std::fs::create_dir_all(&d).unwrap();
+    // Tests don't depend on the terminal they run in.
+    let config = match config.contains("graphics") {
+        true => config.to_string(),
+        false => format!("graphics = \"off\"\n{config}"),
+    };
     std::fs::write(c.join("config.toml"), config).unwrap();
     let line = r#"{"schema":4,"ts":"2026-09-18T12:19:41Z","mode":{"time":60},"language":"english","punctuation":false,"numbers":false,"wpm":78.3,"raw":96.3,"acc":96.6,"consistency":58.0,"chars":{"correct":177,"incorrect":8,"extra":1,"missed":3},"duration_s":60.0,"missed_chars":{"a":2,"e":1},"typed_chars":{"a":20,"e":30,"t":12}}"#;
     let lines: String = (0..history).map(|_| format!("{line}\n")).collect();
@@ -182,7 +187,11 @@ fn a_language_left_with_no_words_falls_back_to_english() {
         let t: String = w.target.iter().collect();
         english.contains(&t)
     }));
-    assert!(a.notice_text().unwrap().contains("no words"));
+    assert!(
+        a.notice_text().unwrap().contains("no words"),
+        "{:?}",
+        a.notice_text()
+    );
     a.dispatch(Action::TypeChar('x'));
 }
 
@@ -420,7 +429,13 @@ fn fonts_install_from_the_catalogue_and_come_off_again() {
     assert!(dir.join("LICENSE").is_file());
     assert_eq!(a.config.font, "Victor Mono", "installed and used");
     assert!(a.completions.fonts().contains(&"Victor Mono".to_string()));
-    assert!(crate::gfx::fonts::resolve("Victor Mono", &a.paths.fonts_dir).is_ok());
+    assert!(
+        crate::gfx::fonts::resolve(
+            "Victor Mono",
+            &crate::gfx::fonts::Lookup::new(&a.paths.fonts_dir, false)
+        )
+        .is_ok()
+    );
 
     a.execute(crate::command::Command::Uninstall("Victor Mono".into()));
     assert!(!dir.exists());
@@ -443,4 +458,27 @@ fn a_config_naming_a_font_that_moved_to_the_catalogue_gets_it_installed() {
     finish_downloads(&mut a);
     assert!(a.paths.fonts_dir.join("Geist Mono").is_dir());
     assert_eq!(a.config.font, "Geist Mono");
+}
+
+#[test]
+fn the_fonts_tab_previews_fonts_before_they_are_installed() {
+    let catalog = concat!(env!("CARGO_MANIFEST_DIR"), "/catalog");
+    let mut a = app("font-tab", &format!("catalog = \"{catalog}\""));
+    a.dispatch(Action::ShowCatalog);
+    finish_downloads(&mut a);
+    a.catalog_menu.tab = crate::catalog::Kind::Font;
+    // The first row is a catalogue font: fetched for its preview only.
+    a.dispatch(Action::Catalog(super::action::CatalogAction::Top));
+    let first = a.catalog_menu.selected(&a.themes, &a.languages).unwrap();
+    assert_eq!(first.status, crate::catalog::ItemStatus::Available);
+    assert_eq!(a.font_tab_spec(), None);
+    a.sync_font_preview();
+    finish_downloads(&mut a);
+    let spec = a.font_tab_spec().expect("downloaded for the preview");
+    assert!(spec.starts_with(a.paths.font_previews_dir.to_str().unwrap()));
+    assert!(
+        !a.paths.fonts_dir.join(&first.name).exists(),
+        "not installed"
+    );
+    assert!(crate::gfx::fonts::resolve(&spec, &crate::gfx::fonts::Lookup::default()).is_ok());
 }

@@ -160,6 +160,9 @@ pub struct Config {
     pub keyboard: Keyboard,
     /// The live readouts above the words, left to right (see `Hud`).
     pub hud: Hud,
+    /// Offer the fonts installed on this machine in `:font` (off: only
+    /// bundled fonts and those in the fonts dir, from `:install`).
+    pub system_fonts: bool,
     /// Strip each language's boilerplate (its `trim` list, e.g. Python's
     /// `()`) from the words.
     pub trim_syntax: bool,
@@ -629,6 +632,7 @@ impl Default for Config {
             keyboard: Keyboard::Qwerty,
             hud: Hud::default(),
             trim_syntax: false,
+            system_fonts: false,
             custom: String::new(),
             modules: BTreeMap::new(),
         }
@@ -758,6 +762,7 @@ impl Config {
             "keyboard" | "layout" => self.keyboard = Keyboard::parse(value)?,
             "hud" => self.hud = Hud::parse(value)?,
             "trim_syntax" | "trimsyntax" | "trim" => self.trim_syntax = parse_bool(value)?,
+            "system_fonts" | "systemfonts" => self.system_fonts = parse_bool(value)?,
             "fullscreen" | "full" => self.fullscreen = parse_bool(value)?,
             "lines" => self.set_lines(parse_range(value, LINES_RANGE)?),
             "font" => self.font = value.to_string(),
@@ -863,6 +868,9 @@ pub struct Paths {
     pub update_file: PathBuf,
     /// Errors and warnings (`crate::errlog`).
     pub log_file: PathBuf,
+    /// Catalogue fonts downloaded only to preview them on the install
+    /// screen (`catalog::install_font` layout).
+    pub font_previews_dir: PathBuf,
 }
 
 impl Paths {
@@ -892,6 +900,7 @@ impl Paths {
             bests_file: data_dir.join("bests.json"),
             update_file: data_dir.join("update.json"),
             log_file: data_dir.join("ttyp.log"),
+            font_previews_dir: data_dir.join("font-previews"),
         }
     }
 }

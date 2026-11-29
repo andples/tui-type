@@ -28,6 +28,11 @@ pub enum CatalogEvent {
         use_it: bool,
         result: Result<(Kind, Payload), String>,
     },
+    /// A font's files, fetched to preview it before it's installed.
+    FontPreview {
+        display: String,
+        result: Result<Vec<(String, Vec<u8>)>, String>,
+    },
     /// A language module's file, fetched and validated.
     ModuleFetched {
         language: String,
@@ -71,6 +76,29 @@ impl Fetcher {
             self.tx.clone(),
             |e| CatalogEvent::Index(Err(e)),
             move || CatalogEvent::Index(src.index()),
+        );
+    }
+
+    /// Fetch the font the index calls `display`, to preview it.
+    pub fn fetch_font_preview(&mut self, display: String) {
+        let src = self.source.clone();
+        self.pending += 1;
+        let d = display.clone();
+        spawn(
+            self.tx.clone(),
+            |e| CatalogEvent::FontPreview {
+                display: d,
+                result: Err(e),
+            },
+            move || {
+                let result = src.index().and_then(|index| {
+                    let font = index
+                        .font(&display)
+                        .ok_or_else(|| format!("font {display}: not in the catalogue"))?;
+                    src.fetch_font(font)
+                });
+                CatalogEvent::FontPreview { display, result }
+            },
         );
     }
 

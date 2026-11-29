@@ -234,6 +234,9 @@ pub struct App {
     /// Catalogue files being refetched because they changed upstream
     /// (`language` or `language/module`), so they say "updated".
     catalog_updates: Vec<String>,
+    /// Fonts fetched (or being fetched, or that failed) for a preview on
+    /// the install screen, so each is asked for once a run.
+    font_previews: std::collections::HashSet<String>,
     /// Present unless `catalog` is turned off in the config.
     fetcher: Option<Fetcher>,
     pub engine: TestEngine,
@@ -421,7 +424,9 @@ impl App {
             ));
         }
 
-        crate::gfx::fonts::warm();
+        if config.system_fonts {
+            crate::gfx::fonts::warm();
+        }
         let installed_fonts = crate::gfx::fonts::installed(&paths.fonts_dir);
         let mut gfx = Gfx::disabled();
         if let Err(e) = gfx.configure_in_background(&config, &paths.fonts_dir) {
@@ -433,7 +438,7 @@ impl App {
         let completions = Completions {
             themes: themes.names().map(str::to_string).collect(),
             languages: languages.names().map(str::to_string).collect(),
-            fonts_dir: paths.fonts_dir.clone(),
+            font_lookup: crate::gfx::fonts::Lookup::new(&paths.fonts_dir, config.system_fonts),
             profiles: profiles.names().map(str::to_string).collect(),
             ..Default::default()
         };
@@ -469,6 +474,7 @@ impl App {
             module_downloads: Vec::new(),
             modules_chosen_for: None,
             catalog_updates: Vec::new(),
+            font_previews: Default::default(),
             fetcher,
             engine,
             outcome: None,
@@ -854,22 +860,52 @@ impl App {
 
     /// Draw in the font the `:font` palette hovers, the configured one
     /// once it closes.
-    /// The install screen's fonts tab previews the highlighted installed
-    /// font the same way.
+    /// The install screen's fonts tab previews the highlighted font the
+    /// same way, fetching one that isn't installed first.
     pub(crate) fn sync_font_preview(&mut self) {
-        let browsing = (self.screen == Screen::Catalog
-            && !self.cmd_open
-            && self.catalog_menu.tab == crate::catalog::Kind::Font)
-            .then(|| self.catalog_menu.selected(&self.themes, &self.languages))
-            .flatten()
-            .filter(|item| item.status.is_installed())
-            .map(|item| item.name);
+        if let Some(name) = self.font_tab_fetch() {
+            self.font_previews.insert(name.clone());
+            if let Some(f) = &mut self.fetcher {
+                f.fetch_font_preview(name);
+            }
+        }
+        let browsing = self.font_tab_spec();
         let hovered = self.cmdline.preview_font().filter(|_| self.cmd_open);
         match hovered.map(str::to_string).or(browsing) {
             Some(spec) => self.gfx.preview_font(Some(&spec), &self.paths.fonts_dir),
             None if self.gfx.previewing() => self.gfx.end_font_preview(),
             None => {}
         }
+    }
+
+    /// The font the install screen's fonts tab highlights, as a `font`
+    /// setting: its name once installed, or its preview download's folder.
+    pub fn font_tab_spec(&self) -> Option<String> {
+        if self.screen != Screen::Catalog
+            || self.cmd_open
+            || self.catalog_menu.tab != crate::catalog::Kind::Font
+        {
+            return None;
+        }
+        let item = self.catalog_menu.selected(&self.themes, &self.languages)?;
+        if item.status.is_installed() {
+            return Some(item.name);
+        }
+        let dir = crate::catalog::font_dir(&self.paths.font_previews_dir, &item.name)?;
+        dir.is_dir().then(|| dir.to_string_lossy().into_owned())
+    }
+
+    /// A highlighted catalogue font with no preview yet, not asked for.
+    fn font_tab_fetch(&self) -> Option<String> {
+        if self.screen != Screen::Catalog || self.cmd_open || self.fetcher.is_none() {
+            return None;
+        }
+        let item = self.catalog_menu.selected(&self.themes, &self.languages)?;
+        let wanted = self.catalog_menu.tab == crate::catalog::Kind::Font
+            && item.status == crate::catalog::ItemStatus::Available
+            && !self.font_previews.contains(&item.name);
+        let dir = crate::catalog::font_dir(&self.paths.font_previews_dir, &item.name)?;
+        (wanted && !dir.is_dir()).then_some(item.name)
     }
 
     /// Only wake up on a timer when something on screen is time-dependent
@@ -1499,6 +1535,21 @@ impl App {
                 return;
             }
             Command::Hud(Some((item, on))) => self.set_hud_item(item, on),
+            Command::SystemFonts(v) => {
+                self.config.system_fonts = v.unwrap_or(!self.config.system_fonts);
+                if self.config.system_fonts {
+                    crate::gfx::fonts::warm();
+                }
+                self.completions.font_lookup =
+                    crate::gfx::fonts::Lookup::new(&self.paths.fonts_dir, self.config.system_fonts);
+                self.completions.fonts = std::cell::OnceCell::new();
+                // An empty font, or a system one, means something else now.
+                self.gfx.forget_font();
+                if let Err(e) = self.apply_graphics() {
+                    self.report("font", e);
+                }
+                self.notify(format!("system fonts {}", on_off(self.config.system_fonts)));
+            }
             Command::TrimSyntax(v) => {
                 self.config.trim_syntax = v.unwrap_or(!self.config.trim_syntax);
                 self.notify(format!("trim syntax {}", on_off(self.config.trim_syntax)));

@@ -11,7 +11,7 @@ pub mod raster;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::thread::JoinHandle;
 
 use ratatui::layout::Rect;
@@ -84,8 +84,8 @@ impl FaceSlot {
         }
     }
 
-    fn background(spec: String, fonts_dir: PathBuf) -> Self {
-        let handle = std::thread::spawn(move || load(&spec, &fonts_dir));
+    fn background(spec: String, lookup: fonts::Lookup) -> Self {
+        let handle = std::thread::spawn(move || load(&spec, &lookup));
         Self {
             loading: RefCell::new(Some(handle)),
             ..Default::default()
@@ -154,6 +154,8 @@ const PREVIEW_CACHE: usize = 6;
 
 pub struct Gfx {
     supported: bool,
+    /// The `system_fonts` setting as last configured.
+    system_fonts: bool,
     /// The first bundled font, which sets the word box's width whatever
     /// font draws in it (loaded on first use).
     reference: OnceCell<Option<Face>>,
@@ -191,6 +193,7 @@ impl Gfx {
     pub fn disabled() -> Self {
         Self {
             supported: false,
+            system_fonts: false,
             reference: OnceCell::new(),
             face: FaceSlot::default(),
             font_spec: None,
@@ -255,17 +258,19 @@ impl Gfx {
             None => {}
         }
         self.supported = detect(config.graphics);
+        self.system_fonts = config.system_fonts;
         if !self.supported {
             return Ok(());
         }
+        let lookup = fonts::Lookup::new(fonts_dir, config.system_fonts);
         self.refresh_cell_size();
         if self.face.is_none() || self.font_spec.as_deref() != Some(config.font.as_str()) {
             self.face = FaceSlot::default();
             self.font_spec = None;
             self.face = if background {
-                FaceSlot::background(config.font.clone(), fonts_dir.to_path_buf())
+                FaceSlot::background(config.font.clone(), lookup)
             } else {
-                let (face, warning) = load(&config.font, fonts_dir)?;
+                let (face, warning) = load(&config.font, &lookup)?;
                 self.font_spec = Some(config.font.clone());
                 self.generation += 1;
                 self.face = FaceSlot::ready(face);
@@ -307,7 +312,7 @@ impl Gfx {
         };
         let face = match self.preview_cache.iter().position(|(s, _)| *s == spec) {
             Some(i) => self.preview_cache.remove(i).1,
-            None => match load_checked(&spec, fonts_dir) {
+            None => match load_checked(&spec, &fonts::Lookup::new(fonts_dir, self.system_fonts)) {
                 Ok(face) => face,
                 Err(e) => {
                     crate::errlog::log(crate::errlog::Level::Warn, "font", e);
@@ -333,6 +338,16 @@ impl Gfx {
             }
         }
         self.generation += 1;
+    }
+
+    /// Whether text is drawn in the font `spec` names (the configured
+    /// one, or a preview).
+    pub fn shows(&self, spec: &str) -> bool {
+        self.supported
+            && self
+                .font_spec
+                .as_deref()
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case(spec.trim()))
     }
 
     /// A font is being previewed.
@@ -629,13 +644,13 @@ type Loaded = (Face, Option<String>);
 /// The font `spec` names, or the first bundled font when that can't be
 /// used: block glyphs are only for terminals without images. Err only when
 /// even the bundled font fails.
-fn load(spec: &str, fonts_dir: &Path) -> Result<Loaded, String> {
-    let e = match load_checked(spec, fonts_dir) {
+fn load(spec: &str, lookup: &fonts::Lookup) -> Result<Loaded, String> {
+    let e = match load_checked(spec, lookup) {
         Ok(face) => return Ok((face, None)),
         Err(e) => e,
     };
     let fallback = fonts::BUNDLED[0].name;
-    let face = load_checked(fallback, fonts_dir).map_err(|_| e.clone())?;
+    let face = load_checked(fallback, lookup).map_err(|_| e.clone())?;
     if spec.trim().is_empty() {
         // No font was asked for, so any working one will do.
         crate::errlog::log(
@@ -649,8 +664,8 @@ fn load(spec: &str, fonts_dir: &Path) -> Result<Loaded, String> {
 }
 
 /// Load the font `spec` names and check it can draw text.
-fn load_checked(spec: &str, fonts_dir: &Path) -> Result<Face, String> {
-    let source = fonts::resolve(spec, fonts_dir)?;
+fn load_checked(spec: &str, lookup: &fonts::Lookup) -> Result<Face, String> {
+    let source = fonts::resolve(spec, lookup)?;
     let files = source.load()?;
     let faces: Vec<(&[u8], u32)> = files.iter().map(|(d, i)| (d.as_slice(), *i)).collect();
     let (short, name) = match &source {
@@ -734,6 +749,25 @@ mod tests {
         Gfx::for_tests((10, 20))
     }
 
+    #[test]
+    fn switching_the_previewed_font_redraws_every_glyph() {
+        let mut g = gfx();
+        let dir = Path::new("/nonexistent");
+        let mut out = Vec::new();
+        g.present(&[line("abc", 9)], &mut out).unwrap();
+        for font in ["Cascadia Code", "Courier Prime", "Cascadia Code"] {
+            g.preview_font(Some(font), dir);
+            assert!(g.previewing());
+            let mut out = Vec::new();
+            g.present(&[line("abc", 9)], &mut out).unwrap();
+            assert_eq!(count(&out, "a=t"), 3, "{font}: new uploads");
+        }
+        g.end_font_preview();
+        let mut out = Vec::new();
+        g.present(&[line("abc", 9)], &mut out).unwrap();
+        assert_eq!(count(&out, "a=t"), 3, "configured font again");
+    }
+
     fn line(text: &str, caret: usize) -> ImageLine {
         ImageLine {
             area: Rect::new(4, 2, 60, 2),
@@ -808,27 +842,32 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/assets/fonts/jetbrains-mono-latin-ext.ttf"
         );
-        let e = load_checked(ext, dir).err().expect("an error");
+        let e = load_checked(ext, &fonts::Lookup::new(dir, false))
+            .err()
+            .expect("an error");
         assert!(e.contains("no Latin letters"), "{e}");
         assert!(e.contains("jetbrains-mono-latin-ext.ttf"), "{e}");
 
         let junk = std::env::temp_dir().join(format!("ttyp-junk-{}.ttf", std::process::id()));
         std::fs::write(&junk, b"not a font").unwrap();
-        let e = load_checked(junk.to_str().unwrap(), dir)
+        let e = load_checked(junk.to_str().unwrap(), &fonts::Lookup::new(dir, false))
             .err()
             .expect("an error");
         assert!(e.contains("can't be read"), "{e}");
         std::fs::remove_file(&junk).unwrap();
 
-        assert!(load_checked("JetBrains Mono", dir).is_ok());
+        assert!(load_checked("JetBrains Mono", &fonts::Lookup::new(dir, false)).is_ok());
 
         // Drawn in a bundled font rather than blocks, with the reason.
-        let (face, warning) = load(ext, dir).unwrap();
+        let (face, warning) = load(ext, &fonts::Lookup::new(dir, false)).unwrap();
         assert_eq!(face.name, fonts::BUNDLED[0].name);
         let warning = warning.expect("why");
         assert!(warning.contains("no Latin letters") && warning.contains("instead"));
         assert!(
-            load("", dir).unwrap().1.is_none(),
+            load("", &fonts::Lookup::new(dir, false))
+                .unwrap()
+                .1
+                .is_none(),
             "nothing asked for, nothing to say"
         );
     }
@@ -843,7 +882,7 @@ mod tests {
             "/assets/fonts/fira-code-latin.ttf"
         );
         std::fs::copy(latin, dir.join("Mine.ttf")).unwrap();
-        let (mut face, warning) = load("mine", &dir).unwrap();
+        let (mut face, warning) = load("mine", &fonts::Lookup::new(&dir, false)).unwrap();
         assert_eq!(warning, None);
         assert_eq!(face.name, "mine");
         assert!(face.covers('ł'));
@@ -864,11 +903,14 @@ mod tests {
     fn background_font_loads_on_first_use_and_reports_failure() {
         let dir = Path::new("/nonexistent");
         let mut g = gfx();
-        g.face = FaceSlot::background("Fira Code".into(), dir.into());
+        g.face = FaceSlot::background("Fira Code".into(), fonts::Lookup::new(dir, false));
         assert!(g.metrics(FontSize::from_level(5)).is_some());
         assert_eq!(g.take_load_error(true), None);
 
-        g.face = FaceSlot::background("no such font, surely".into(), dir.into());
+        g.face = FaceSlot::background(
+            "no such font, surely".into(),
+            fonts::Lookup::new(dir, false),
+        );
         g.font_spec = Some("no such font, surely".into());
         // Nothing to draw: the font isn't waited for.
         let mut out = Vec::new();
