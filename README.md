@@ -14,8 +14,8 @@ ttyp
 Homebrew (macOS and Linux, prebuilt binaries):
 
 ```sh
-brew tap andples/ttyp
-brew trust andples/ttyp   # Homebrew 6+ refuses untrusted taps without this
+brew tap andples/tap
+brew trust andples/tap   # Homebrew 6+ refuses untrusted taps without this
 brew install ttyp
 ```
 

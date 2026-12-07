@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Bump ttyp's version, tag + release it on GitHub, wait for the release
-# workflow to attach prebuilt binaries, and point the homebrew-ttyp tap
+# workflow to attach prebuilt binaries, and point the homebrew-tap tap
 # formula at them.
 #
 # Usage:
@@ -13,7 +13,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TAP_DIR="${TAP_DIR:-$ROOT/../homebrew-ttyp}"
+TAP_DIR="${TAP_DIR:-$ROOT/../homebrew-tap}"
 CARGO_TOML="$ROOT/Cargo.toml"
 FORMULA="$TAP_DIR/Formula/ttyp.rb"
 GITHUB_REPO="andples/tui-type"
@@ -66,7 +66,7 @@ check_up_to_date() {
 
 echo "==> checking $ROOT and $TAP_DIR are up to date with origin"
 check_up_to_date "$ROOT" "tui-type"
-check_up_to_date "$TAP_DIR" "homebrew-ttyp"
+check_up_to_date "$TAP_DIR" "homebrew-tap"
 
 CURRENT_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$CARGO_TOML" | head -1)"
 [ -n "$CURRENT_VERSION" ] || { echo "error: could not read version from $CARGO_TOML" >&2; exit 1; }
@@ -215,7 +215,7 @@ FORMULA_EOF
 echo "==> committing and pushing tap update"
 git -C "$TAP_DIR" add Formula/ttyp.rb
 git -C "$TAP_DIR" commit -m "ttyp $NEW_VERSION"
-check_up_to_date "$TAP_DIR" "homebrew-ttyp"
+check_up_to_date "$TAP_DIR" "homebrew-tap"
 git -C "$TAP_DIR" push origin HEAD
 
-echo "==> done: $TAG released and homebrew-ttyp updated"
+echo "==> done: $TAG released and homebrew-tap updated"
